@@ -69,6 +69,14 @@ class CourseSystemTest {
         return null;
     }
 
+    /** 加選一門；今天次數用完就先按「下一天」。 */
+    private String addAcrossDays(String code) {
+        if (cs.getOpsLeft() == 0) {
+            cs.nextDay();
+        }
+        return cs.addCourse(code);
+    }
+
     // ===================== 加選 =====================
 
     @Test
@@ -112,7 +120,7 @@ class CourseSystemTest {
     void addOverCreditLimit() {
         String last = "";
         for (Course c : cs.getCourses()) {
-            last = cs.addCourse(c.getCode());
+            last = addAcrossDays(c.getCode());
             if (last.contains("超過上限")) {
                 break;
             }
@@ -126,6 +134,7 @@ class CourseSystemTest {
     void duplicateAddAndJoin() {
         cs.addCourse("2210");
         assertTrue(cs.addCourse("2210").contains("已經選了"));
+        cs.undo();
 
         fill(cs.getCourse("2216"));
         assertTrue(ok(cs.joinWaitlist("2216")));
@@ -286,15 +295,89 @@ class CourseSystemTest {
     }
 
     @Test
-    @DisplayName("復原最多記 10 步，按下一天後清空")
-    void undoLimitAndNextDayClears() {
-        for (int i = 0; i < 12; i++) {
-            cs.addCourse("2210");
-            cs.dropCourse("2210");
-        }
-        assertTrue(cs.getStateJson().contains("\"undoSize\":" + CourseSystem.UNDO_LIMIT));
+    @DisplayName("按下一天後復原堆疊清空")
+    void nextDayClearsUndo() {
+        cs.addCourse("2210");
+        assertTrue(cs.getStateJson().contains("\"undoSize\":1"));
         cs.nextDay();
         assertTrue(cs.getStateJson().contains("\"undoSize\":0"));
+        assertFalse(ok(cs.undo()));
+    }
+
+    @Test
+    @DisplayName("復原失敗：取消候補後又選了衝堂的課，回傳 ok:false，次數不還")
+    void undoFailureIsNotOk() {
+        Course x = cs.getCourse("2213");
+        fill(x);
+        cs.simulateJoin(me, "2213");                 // 直接排進候補，不佔今天的次數
+        assertTrue(ok(cs.addCourse(conflictOf(x).getCode())));
+        assertTrue(ok(cs.leaveWaitlist("2213")));
+
+        String r = cs.undo();
+        assertFalse(ok(r), r);
+        assertTrue(r.contains("無法重新排候補"), r);
+        assertEquals(0, cs.getOpsLeft());
+        assertTrue(ok(cs.undo()));                   // 前一筆加選仍然可以復原
+        assertEquals(1, cs.getOpsLeft());
+    }
+
+    // ===================== 每日操作次數 =====================
+
+    @Test
+    @DisplayName("每天最多操作 2 次，第 3 次被擋下且狀態不變，隔天恢復")
+    void dailyLimitBlocksThirdOp() {
+        assertEquals(2, CourseSystem.DAILY_OPS);
+        assertTrue(ok(cs.addCourse("2210")));
+        assertTrue(ok(cs.dropCourse("2210")));
+        assertEquals(0, cs.getOpsLeft());
+
+        fill(cs.getCourse("2216"));
+        assertTrue(cs.addCourse("2210").contains("已經用完"));
+        assertTrue(cs.joinWaitlist("2216").contains("已經用完"));
+        assertTrue(me.getCourseCodes().isEmpty() && me.getWaitingCodes().isEmpty());
+
+        cs.nextDay();
+        assertEquals(CourseSystem.DAILY_OPS, cs.getOpsLeft());
+        assertTrue(ok(cs.addCourse("2210")));
+    }
+
+    @Test
+    @DisplayName("排候補、取消候補也各算一次")
+    void waitlistOpsCount() {
+        fill(cs.getCourse("2211"));
+        cs.joinWaitlist("2211");
+        assertEquals(1, cs.getOpsLeft());
+        cs.leaveWaitlist("2211");
+        assertEquals(0, cs.getOpsLeft());
+    }
+
+    @Test
+    @DisplayName("被規則擋下的操作不扣次數")
+    void rejectedOpsAreFree() {
+        cs.addCourse("2210");
+        fill(cs.getCourse("2216"));
+        assertFalse(ok(cs.addCourse("0000")));       // 找不到
+        assertFalse(ok(cs.addCourse("2210")));       // 重複
+        assertFalse(ok(cs.addCourse("2211")));       // 同科目
+        assertFalse(ok(cs.addCourse("2216")));       // 額滿
+        assertFalse(ok(cs.dropCourse("2213")));      // 沒選
+        assertFalse(ok(cs.leaveWaitlist("2213")));   // 沒排
+        assertEquals(1, cs.getOpsLeft());
+    }
+
+    @Test
+    @DisplayName("復原成功還回一次；沒用完的次數不累積")
+    void undoRefundsAndNoCarryOver() {
+        cs.addCourse("2210");
+        cs.addCourse("2213");
+        assertEquals(0, cs.getOpsLeft());
+        cs.undo();
+        cs.undo();
+        assertEquals(CourseSystem.DAILY_OPS, cs.getOpsLeft());
+        cs.undo();                                   // 堆疊已空，不會多還
+        assertEquals(CourseSystem.DAILY_OPS, cs.getOpsLeft());
+        cs.nextDay();
+        assertEquals(CourseSystem.DAILY_OPS, cs.getOpsLeft());
     }
 
     // ===================== 時間與查詢 =====================
@@ -309,6 +392,7 @@ class CourseSystemTest {
         assertTrue(cs.nextDay().contains("已結束"));
         assertTrue(cs.addCourse("2210").contains("已結束"));
         assertTrue(cs.undo().contains("已結束"));
+        assertEquals(0, cs.getOpsLeft());
         assertTrue(cs.getStateJson().contains("\"finished\":true"));
     }
 
@@ -334,11 +418,11 @@ class CourseSystemTest {
             if (me.getCredits() >= Student.MIN_CREDITS) {
                 break;
             }
-            cs.addCourse(c.getCode());
+            addAcrossDays(c.getCode());
         }
         assertTrue(me.getCredits() >= Student.MIN_CREDITS);
         String last = "";
-        for (int i = 0; i < CourseSystem.TOTAL_DAYS; i++) {
+        while (!cs.isFinished()) {
             last = cs.nextDay();
         }
         assertTrue(cs.isPassed());

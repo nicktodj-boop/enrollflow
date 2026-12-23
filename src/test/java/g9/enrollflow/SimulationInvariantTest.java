@@ -28,13 +28,14 @@ class SimulationInvariantTest {
     void randomGamesKeepInvariants() {
         int fills = 0;
         int skipped = 0;
+        int blocked = 0;
         for (int seed = 1; seed <= GAMES; seed++) {
             CourseSystem cs = new CourseSystem();
             cs.newGame(seed, false);
             Random rnd = new Random(seed * 31L);
             List<Course> all = cs.getCourses();
             while (!cs.isFinished()) {
-                for (int k = 0; k < 4; k++) {
+                for (int k = 0; k < 8; k++) {             // 多按幾次，讓每日上限也常常被碰到
                     String code = all.get(rnd.nextInt(all.size())).getCode();
                     int op = rnd.nextInt(6);
                     String r;
@@ -55,6 +56,9 @@ class SimulationInvariantTest {
                         default:
                             r = cs.undo();
                     }
+                    if (r.contains("已經用完")) {
+                        blocked++;
+                    }
                     assertInvariants(cs, "seed " + seed + " day " + cs.getDay() + " op " + op + " " + code + " → " + r);
                 }
                 cs.nextDay();
@@ -66,6 +70,7 @@ class SimulationInvariantTest {
         }
         // 模擬要真的動起來：遞補與「隊首被跳過」都要出現，簡報才有東西可以展示
         assertTrue(fills > GAMES, "遞補次數太少：" + fills);
+        assertTrue(blocked > GAMES, "每日上限太少被碰到：" + blocked);
         assertTrue(skipped > GAMES / 2, "隊首被跳過的次數太少：" + skipped);
     }
 
@@ -103,6 +108,7 @@ class SimulationInvariantTest {
      * @param ctx 失敗時印出的情境
      */
     private static void assertInvariants(CourseSystem cs, String ctx) {
+        check(cs.getOpsLeft() >= 0 && cs.getOpsLeft() <= CourseSystem.DAILY_OPS, "剩餘次數超出範圍 " + cs.getOpsLeft(), ctx);
         for (Course c : cs.getCourses()) {
             check(c.getEnrolledIds().size() <= c.getCapacity(), "超過名額 " + c, ctx);
             // 遞補一定會補到滿或清空候補，所以「有人候補卻還有名額」代表漏了遞補
