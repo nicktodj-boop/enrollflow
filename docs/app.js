@@ -347,7 +347,8 @@ async function bootFinish() {
 // ------------------------------------------------------------
 //
 // 用 CSS 3D 做，不載入任何 3D 函式庫：載入畫面本身不能再多等一個下載。
-// 自動擺動寫成 CSS 動畫，由瀏覽器的合成執行緒播放，CheerpJ 佔住主執行緒時也比較不會卡住。
+// 沒人操作時自己表演：課表持續旋轉、方塊輪流跳起來；一有人拖曳或點擊就讓給他，停手幾秒後再接著演。
+// 持續旋轉交給 Web Animations 播放，由瀏覽器的合成執行緒處理，CheerpJ 佔住主執行緒時也比較不會卡住。
 
 /** 落進課表的課：[課號, 星期, 開始節次, 節數]。取自 CourseData 的一組不衝堂課表（15 學分）。 */
 const CUBE_BLOCKS = [
@@ -355,8 +356,16 @@ const CUBE_BLOCKS = [
   ['2210', 1, 2, 1], ['2223', 5, 8, 2], ['2213', 2, 9, 1], ['2219', 5, 5, 1], ['2219', 1, 10, 1],
 ];
 
-/** 視角（度）：yaw 是水平旋轉、pitch 是俯角。方塊只做了看得到的三個面，所以 yaw 要留在 -80 到 -10 之間。 */
-const cube = { yaw: -40, pitch: 56, drag: null, moved: false, off: new AbortController() };
+/** 自動旋轉一圈的時間、停手多久後恢復表演、每隔多久演一段（毫秒）。 */
+const CUBE_TURN = 24000;
+const CUBE_IDLE = 2500;
+const CUBE_BEAT = 1500;
+
+/**
+ * 立體課表的狀態。yaw、pitch 是玩家拖曳出來的水平角與俯角（度），自動旋轉的角度另外加在上面；
+ * rate 是自動旋轉的倍速，touched 是最近一次有人操作的時間。
+ */
+const cube = { yaw: -40, pitch: 56, rate: 1, touched: -Infinity, beat: 0, spin: null, show: 0, ramp: 0, target: 1, drag: null, moved: false, off: new AbortController() };
 
 /** 建立地板格線、星期與節次標示、每堂課的方塊與落點虛線框。 */
 function cubeBuild() {
@@ -367,29 +376,97 @@ function cubeBuild() {
     ...CUBE_BLOCKS.map(([, day, from, len]) => el('i', { className: 'cube-target', style: at(day, from, len) })),
     ...CUBE_BLOCKS.map(([code, day, from, len]) => {
       const block = el('div', { className: 'cube-block', style: at(day, from, len) },
-        el('i', { className: 'cube-west' }), el('i', { className: 'cube-south' }), el('b', { className: 'cube-top', text: code }));
+        ...['north', 'east', 'south', 'west'].map((side) => el('i', { className: 'cube-' + side })), el('b', { className: 'cube-top', text: code }));
       block.addEventListener('click', () => cubeHop(block));
       return block;
     }));
   cubeAim();
 
   const stage = $('cube-stage');
-  stage.addEventListener('pointerdown', (e) => {
-    cube.drag = { x: e.clientX, y: e.clientY, yaw: cube.yaw, pitch: cube.pitch };
+  const listen = (target, type, fn) => target.addEventListener(type, fn, { signal: cube.off.signal });
+  listen(stage, 'pointerdown', (e) => {
+    cube.drag = { x: e.clientX, y: e.clientY, yaw: cube.yaw, pitch: cube.pitch, at: performance.now(), speed: 0 };
     cube.moved = false;
-  }, { signal: cube.off.signal });
-  window.addEventListener('pointermove', (e) => {
-    if (!cube.drag) return;
-    const dx = e.clientX - cube.drag.x;
-    const dy = e.clientY - cube.drag.y;
+    cubeTouch(0);
+    stage.classList.add('is-touched');
+  });
+  // 滑鼠移上來就放慢，方塊才點得到；移開就恢復
+  listen(stage, 'pointermove', () => { if (!cube.drag) cubeTouch(0.3); });
+  listen(stage, 'pointerleave', () => { if (!cube.drag) cubeSpeed(1); });
+  listen(window, 'pointermove', (e) => {
+    const { drag } = cube;
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) cube.moved = true;
-    cube.yaw = Math.min(-20, Math.max(-70, cube.drag.yaw - dx * 0.25));
-    cube.pitch = Math.min(74, Math.max(28, cube.drag.pitch - dy * 0.2));
+    const before = cube.yaw;
+    cube.yaw = drag.yaw - dx * 0.4;
+    cube.pitch = Math.min(70, Math.max(28, drag.pitch - dy * 0.2));
+    const now = performance.now();
+    drag.speed = (cube.yaw - before) / Math.max(8, now - drag.at);
+    drag.at = now;
+    cubeTouch(0);
     cubeAim();
-  }, { signal: cube.off.signal });
+  });
   for (const type of ['pointerup', 'pointercancel']) {
-    window.addEventListener(type, () => { cube.drag = null; }, { signal: cube.off.signal });
+    listen(window, type, () => {
+      if (!cube.drag) return;
+      const { speed, at } = cube.drag;
+      cube.drag = null;
+      cubeTouch(0.3);
+      if (performance.now() - at < 80) cubeGlide(speed);   // 停住才放開的就不滑
+    });
   }
+
+  if (REDUCED_MOTION) return;
+  cube.spin = $('cube-swing').animate([{ transform: 'rotateZ(0deg)' }, { transform: 'rotateZ(360deg)' }], { duration: CUBE_TURN, iterations: Infinity });
+  cube.show = setInterval(cubeShow, CUBE_BEAT);
+}
+
+/** 有人在操作：記下時間讓表演先停，並把自動旋轉調成指定倍速。 */
+function cubeTouch(rate) {
+  cube.touched = performance.now();
+  cubeSpeed(rate);
+}
+
+/** 自動旋轉漸漸變成指定倍速；拖曳時（0）立刻停。 */
+function cubeSpeed(target) {
+  if (!cube.spin || cube.target === target) return;
+  cube.target = target;
+  clearInterval(cube.ramp);
+  const step = () => {
+    cube.rate = target === 0 || Math.abs(target - cube.rate) < 0.05 ? target : cube.rate + (target - cube.rate) * 0.3;
+    cube.spin.updatePlaybackRate(cube.rate);
+    if (cube.rate === target) clearInterval(cube.ramp);
+  };
+  cube.ramp = setInterval(step, 60);
+  step();
+}
+
+/** 放開後順著拖曳的方向再滑一段。speed 的單位是度／毫秒。 */
+function cubeGlide(speed) {
+  let last = performance.now();
+  const step = (now) => {
+    if (cube.drag || cube.off.signal.aborted) return;
+    const dt = Math.min(40, Math.max(0, now - last));
+    last = now;
+    cube.yaw += speed * dt;
+    speed *= Math.exp(-dt / 280);
+    cubeAim();
+    if (Math.abs(speed) > 0.004) requestAnimationFrame(step);
+  };
+  if (!REDUCED_MOTION) requestAnimationFrame(step);
+}
+
+/** 沒人操作時演一段：兩次單獨跳、一次整排波浪，輪流進行。 */
+function cubeShow() {
+  if (cube.drag || performance.now() - cube.touched < CUBE_IDLE) return;
+  cubeSpeed(1);
+  const landed = [...document.querySelectorAll('.cube-block.is-in')];
+  if (!landed.length) return;
+  const pick = landed[Math.floor(Math.random() * landed.length)];
+  if (++cube.beat % 3 === 0 && landed.length > 2) cubeWave(pick);
+  else cubeLeap(pick, 120, 360);
 }
 
 /** 把目前視角寫進 transform。 */
@@ -403,27 +480,63 @@ function cubeProgress(progress) {
   document.querySelectorAll('.cube-block').forEach((block, i) => block.classList.toggle('is-in', i < landed));
 }
 
-/** 點方塊：跳起來再落回原位。拖曳旋轉放開時不算點擊。 */
-function cubeHop(block) {
-  if (cube.moved || REDUCED_MOTION || !block.classList.contains('is-in')) return;
+/** 方塊跳起 height 像素、轉 turn 度再落回原位；還在落下或跳到一半的不重複跳。 */
+function cubeLeap(block, height, turn, delay = 0) {
+  if (REDUCED_MOTION || block.getAnimations().length) return;
+  const pose = (z, angle) => `translateZ(${z}px) rotateZ(${angle}deg)`;
+  block.classList.toggle('is-lit', turn > 0);
   block.animate([
-    { transform: 'translateZ(0)', easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-    { transform: 'translateZ(110px)', easing: 'cubic-bezier(0.6, 0, 0.9, 0.4)', offset: 0.5 },
-    { transform: 'translateZ(0)' },
-  ], { duration: 620 });
+    { transform: pose(0, 0), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    { transform: pose(height, turn / 2), easing: 'cubic-bezier(0.6, 0, 0.9, 0.4)', offset: 0.5 },
+    { transform: pose(0, turn) },
+  ], { duration: turn ? 820 : 520, delay }).onfinish = () => block.classList.remove('is-lit');
+}
+
+/** 以一個方塊為中心，其他方塊依距離先後輕跳，像波浪往外傳。 */
+function cubeWave(center) {
+  for (const block of document.querySelectorAll('.cube-block.is-in')) {
+    const far = Math.hypot(block.offsetLeft - center.offsetLeft, block.offsetTop - center.offsetTop);
+    cubeLeap(block, 36, 0, far * 0.9);
+  }
+}
+
+/** 點方塊：它跳起來轉一圈，旁邊的跟著起伏。拖曳旋轉放開時不算點擊。 */
+function cubeHop(block) {
+  if (cube.moved || !block.classList.contains('is-in')) return;
+  cubeLeap(block, 150, 360);
+  cubeWave(block);
+}
+
+/** 停止自動表演（載入完成或失敗時）。 */
+function cubeStop() {
+  clearInterval(cube.show);
+  clearInterval(cube.ramp);
+  if (cube.spin) cube.spin.pause();
 }
 
 /** 載入完成：視角轉到正上方，方塊壓平，立體課表變回平面課表。 */
 async function cubeFlatten() {
   cube.off.abort();                    // 之後不再需要拖曳
-  const options = { duration: 620, delay: 260, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' };
-  const swing = $('cube-swing');
-  const now = getComputedStyle(swing).transform;
-  swing.style.animation = 'none';
-  $('cube-stage').classList.add('is-flat');
+  cubeStop();
+  const stage = $('cube-stage');
+  const orbit = $('cube-orbit');
+  const flat = 'rotateX(0deg) rotateZ(0deg)';
+  stage.classList.add('is-flat');
+  if (REDUCED_MOTION) {
+    orbit.style.transform = flat;
+    return sleep(240);
+  }
+  // 把自動旋轉的角度併進 yaw，再換算到 ±180 度內，回正時才會走比較近的方向
+  const spun = cube.spin.effect.getComputedTiming().progress * 360;
+  const yaw = ((cube.yaw + spun + 180) % 360 + 360) % 360 - 180;
+  cube.spin.cancel();
+  const sway = $('cube-sway');
+  const tilt = getComputedStyle(sway).transform;
+  sway.style.animation = 'none';
+  const options = { duration: 880, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' };
   const turns = [
-    swing.animate([{ transform: now === 'none' ? 'rotateZ(0deg)' : now }, { transform: 'rotateZ(0deg)' }], options),
-    $('cube-orbit').animate([{ transform: $('cube-orbit').style.transform }, { transform: 'rotateX(0deg) rotateZ(0deg)' }], options),
+    sway.animate([{ transform: tilt }, { transform: 'none' }], options),
+    orbit.animate([{ transform: `rotateX(${cube.pitch}deg) rotateZ(${yaw}deg)` }, { transform: flat }], options),
   ];
   await Promise.race([Promise.all(turns.map((t) => t.finished)), sleep(1200)]);
   await sleep(240);
@@ -477,6 +590,7 @@ function bootFail(err) {
   stopTitleLoop();
   $('boot-bar').classList.add('is-error');
   $('cube-stage').classList.add('is-error');
+  cubeStop();
   const msg = $('loading-msg');
   msg.classList.add('is-error');
   msg.textContent = '載入失敗：' + err + '。請確認是用 server.py 或 GitHub Pages 開啟，而不是直接雙擊 HTML 檔。';
