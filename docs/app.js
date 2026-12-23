@@ -39,6 +39,7 @@ let state = null;
 /** 畫面自己的狀態：哪門課被選取、滑鼠停在哪門課、篩選條件。這些不需要 Java 知道。 */
 const ui = {
   selectedCode: null,
+  focusCode: null,        // 換日後透視面板先演哪一門課的遞補；玩家下一次操作就清掉
   hoverCode: null,
   keyword: '',
   weekday: 0,
@@ -485,6 +486,7 @@ async function callJava(name, action, code) {
   }
   if (busy) return;
   busy = true;
+  ui.focusCode = null;
   setButtonsDisabled(true);
   try {
     const result = JSON.parse(await action());
@@ -498,7 +500,9 @@ async function callJava(name, action, code) {
         })
       : null;
     showMessage(result.msg, result.ok, followUp);
-    await refresh();
+    if (name === 'nextDay' && result.ok && !REDUCED_MOTION) await dayTransition(result.msg);
+    else await refresh();
+    if (!result.ok && state.lastOp === 'retainAll()') flashIntersection(findCourse(code));
   } catch (err) {
     showMessage('程式錯誤：' + err, false);
     console.error(err);
@@ -685,6 +689,7 @@ function courseRow(c) {
     'aria-expanded': String(selected),
     onClick: () => {
       ui.selectedCode = selected ? null : c.code;
+      ui.focusCode = null;
       renderCourses();
       renderTimetable();
       renderInspector();
@@ -782,6 +787,10 @@ function place(node, day, period, span = 1) {
 /** 畫週課表：格線、已選的課、預覽中的課（含衝堂標示）。 */
 function renderTimetable() {
   const grid = $('timetable');
+  const taken = state.courses.filter((x) => x.taken).map((x) => x.code);
+  if (!fxChanged('timetable', [taken, ui.hoverCode, ui.selectedCode, state.day])) return;
+  const takenBefore = fx.taken;
+  fx.taken = new Set(taken);
   const nodes = [el('div', { className: 'tt-corner', style: { gridColumn: '1', gridRow: '1' } })];
 
   for (let d = 1; d <= 5; d++) {
@@ -802,8 +811,10 @@ function renderTimetable() {
   // 已選的課：連續節次畫成一塊
   for (const c of state.courses.filter((x) => x.taken)) {
     for (const run of slotRuns(c.slots)) {
-      const cls = 'tt-block' + (c.code === culprit ? ' is-culprit' : '');
-      nodes.push(place(el('div', { className: cls, title: `${c.code} ${c.name}（${c.slotLabel}）` },
+      const fresh = takenBefore && !takenBefore.has(c.code);
+      const filled = fresh && previousPositions && previousPositions.get(c.code) > 0;
+      const cls = 'tt-block' + (c.code === culprit ? ' is-culprit' : '') + (filled ? ' is-filled' : fresh ? ' is-new' : '');
+      nodes.push(place(el('div', { className: cls, dataset: { code: c.code }, title: `${c.code} ${c.name}（${c.slotLabel}）` },
         el('b', { text: c.code }),
         el('span', { text: c.name })), run.day, run.from, run.len));
     }
@@ -858,12 +869,18 @@ function renderSide() {
  * 沒選的話，挑「我正在候補」的課；再沒有就挑候補人數最多的課。
  */
 function queueCourse() {
-  return findCourse(ui.selectedCode)
+  return findCourse(ui.focusCode)
+    || findCourse(ui.selectedCode)
     || state.courses.find((c) => c.myPosition > 0)
     || [...state.courses].sort((a, b) => b.waiting - a.waiting)[0];
 }
 
 function renderInspector() {
+  // 這次操作新增的紀錄（最新在前），佇列動畫靠它分辨離開的人是遞補還是跳過
+  if (state.log.length !== fx.logSize) {
+    fx.freshLog = state.log.slice(0, Math.max(0, state.log.length - fx.logSize));
+    fx.logSize = state.log.length;
+  }
   // 最近一次資料結構操作（Java 端的 lastOp）
   const lastOp = $('last-op');
   lastOp.textContent = state.lastOp || '尚無操作';
@@ -871,9 +888,15 @@ function renderInspector() {
 
   // QUEUE：front 在左、rear 在右；玩家自己的號碼牌用 violet
   const c = queueCourse();
+  const queueChanged = fxChanged('queue', c && [c.code, c.waitlist]);
+  const queueBefore = queueChanged ? captureItems('#queue-view .q-item') : null;
+  const sameQueue = fx.queueCode === (c && c.code);
+  fx.queueCode = c && c.code;
   $('queue-course').textContent = c ? `${c.code} ${c.name}` : '';
   const view = $('queue-view');
-  if (!c || c.waitlist.length === 0) {
+  if (!queueChanged) {
+    // 內容沒變就不重畫，正在播放的動畫才不會被打斷
+  } else if (!c || c.waitlist.length === 0) {
     view.replaceChildren(el('p', { className: 'queue-empty', text: c ? `${c.code} 的候補佇列是空的（isEmpty() = true）。` : '還沒有課程。' }));
   } else {
     const last = c.waitlist.length - 1;
@@ -881,6 +904,7 @@ function renderInspector() {
       el('span', { className: 'q-end', text: 'FRONT →' }),
       ...c.waitlist.map((name, i) => el('div', {
         className: 'q-item' + (i === 0 ? ' is-front' : '') + (name === '你' ? ' is-me' : ''),
+        dataset: { key: name },
         title: i === 0 ? '下一個 poll() 的人' : '',
       },
         el('span', { className: 'q-num', text: pad2(i + 1) }),
@@ -889,20 +913,31 @@ function renderInspector() {
       el('span', { className: 'q-end', text: '← REAR' }));
   }
 
+  if (queueChanged) animateQueue(c, queueBefore, sameQueue);
+
   // STACK：第 0 筆是頂端，下一次按「復原」會 pop 它
   $('stack-size').textContent = `${state.undoSize}/10`;
   const stack = $('stack-view');
-  stack.replaceChildren(...(state.undoTop.length
-    ? state.undoTop.map((item) => el('li', {}, el('span', { text: item })))
-    : [el('li', { className: 'stack-empty', text: '空堆疊：沒有可以復原的操作' })]));
+  const sizeBefore = fx.undoSize;
+  fx.undoSize = state.undoSize;
+  if (fxChanged('stack', [state.undoSize, state.undoTop])) {
+    const stackBefore = captureItems('#stack-view li:not(.stack-empty)');
+    stack.replaceChildren(...(state.undoTop.length
+      ? state.undoTop.map((item) => el('li', {}, el('span', { text: item })))
+      : [el('li', { className: 'stack-empty', text: '空堆疊：沒有可以復原的操作' })]));
+    animateStack(sizeBefore, state.undoSize, stackBefore);
+  }
 
   // SET：玩家已佔用的時段編碼（星期×100＋節次），附上中文對照
   $('set-size').textContent = `size ${state.occupied.length}`;
+  if (!fxChanged('set', state.occupied)) return;
+  const setBefore = fx.occupied;
+  fx.occupied = new Set(state.occupied);
   const sorted = [...state.occupied].sort((a, b) => a - b);
   $('set-view').replaceChildren(
     el('span', { className: 'set-brace', text: '{' }),
     ...(sorted.length
-      ? sorted.map((s) => el('span', { className: 'set-item' }, String(s), el('small', { text: slotLabel(s) })))
+      ? sorted.map((s) => el('span', { className: 'set-item' + (setBefore && !setBefore.has(s) ? ' is-new' : ''), dataset: { slot: s } }, String(s), el('small', { text: slotLabel(s) })))
       : [el('span', { className: 'empty', text: ' 空集合 ' })]),
     el('span', { className: 'set-brace', text: '}' }));
 }
@@ -932,7 +967,7 @@ function detectFilled() {
 /** 右上角跳出通知，8 秒後自動消失，也可以手動關閉。 */
 function showToast(title, text) {
   // 通知放在訊息列下方，不蓋住上方列的「下一天」「規則」等按鈕；頁面捲下去、上方列看不到時才貼齊頂端
-  $('toasts').style.top = Math.max(16, $('message').getBoundingClientRect().bottom + 8) + 'px';
+  $('toasts').style.top = Math.max(16, document.querySelector('.topbar').getBoundingClientRect().bottom + 8, $('message').getBoundingClientRect().bottom + 8) + 'px';
   const toast = el('div', { className: 'toast', role: 'status' },
     el('span', { className: 'toast-icon', 'aria-hidden': 'true', text: '↗' }),
     el('div', {},
@@ -941,6 +976,153 @@ function showToast(title, text) {
     el('button', { className: 'toast-close', type: 'button', 'aria-label': '關閉通知', text: '×', onClick: () => toast.remove() }));
   $('toasts').append(toast);
   setTimeout(() => toast.remove(), 8000);
+}
+
+// ------------------------------------------------------------
+// ⑦ 資料結構動畫
+// ------------------------------------------------------------
+//
+// 規則照舊全在 Java。這裡只比對「上一次」與「這一次」的狀態，把差異演出來：
+// 佇列 poll() 從 front 離開、其餘往前遞移；堆疊 push() 落下、pop() 彈出；集合交集閃紅。
+
+/** 動畫用的上一次畫面內容。 */
+const fx = { sig: {}, queueCode: null, undoSize: 0, occupied: null, taken: null, logSize: 0, freshLog: [] };
+
+/** 內容跟上次一樣就回傳 false，讓呼叫端略過重畫。 */
+function fxChanged(key, value) {
+  const sig = JSON.stringify(value ?? null);
+  if (fx.sig[key] === sig) return false;
+  fx.sig[key] = sig;
+  return true;
+}
+
+/** 記下元素現在的位置與複本，重畫之後才算得出「從哪裡移動到哪裡」。 */
+function captureItems(selector) {
+  return [...document.querySelectorAll(selector)].map((node) =>
+    ({ key: node.dataset.key, host: node.parentElement.className, first: !node.previousElementSibling, rect: node.getBoundingClientRect(), clone: node.cloneNode(true) }));
+}
+
+/** 把已經離開資料結構的元素放回原位當殘影，播完動畫就移除。 */
+function ghost(item, frames, options, stamp) {
+  const { rect, clone } = item;
+  Object.assign(clone.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', margin: 0, zIndex: 15, pointerEvents: 'none' });
+  clone.classList.add('fx-ghost');
+  clone.setAttribute('aria-hidden', 'true');
+  if (stamp) clone.append(el('span', { className: `fx-stamp is-${stamp.kind}`, text: stamp.text }));
+  // 複本外面包一層同名容器，才吃得到 .stack-view li 這類依父層決定的樣式
+  const host = el('div', { className: item.host, style: { position: 'static', minHeight: '0', padding: '0' } }, item.first ? null : el('i', { hidden: true }), clone);
+  document.body.append(host);
+  clone.animate(frames, { fill: 'both', ...options }).finished.finally(() => host.remove());
+}
+
+const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+/** 佇列：離開的人依序 poll() 出去並蓋章（遞補／跳過），留下的人往前遞移，新來的從 rear 進場。 */
+function animateQueue(c, before, sameQueue) {
+  if (REDUCED_MOTION || !c || !before) return;
+  const items = [...document.querySelectorAll('#queue-view .q-item')];
+  if (!sameQueue) {
+    items.forEach((node, i) => node.animate([{ opacity: 0, transform: 'translateX(16px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 240, delay: i * 40, easing: EASE, fill: 'backwards' }));
+    return;
+  }
+  const stay = new Set(c.waitlist);
+  const gone = before.filter((b) => !stay.has(b.key));
+  gone.forEach((item, i) => {
+    const line = fx.freshLog.find((l) => l.includes(item.key) && l.includes(c.code) && /遞補選上|自動移出/.test(l)) || '';
+    const stamp = line.includes('遞補選上') ? { kind: 'ok', text: '遞補' } : line.includes('自動移出') ? { kind: 'skip', text: '跳過' } : null;
+    ghost(item, [
+      { transform: 'none', opacity: 1, offset: 0 },
+      { transform: 'translateY(-10px)', opacity: 1, offset: 0.25 },
+      { transform: 'translateY(-10px)', opacity: 1, offset: 0.7 },
+      { transform: 'translate(-90px, -10px)', opacity: 0, offset: 1 },
+    ], { duration: 1000, delay: i * 320, easing: EASE }, stamp);
+  });
+  const wait = gone.length ? 700 + (gone.length - 1) * 320 : 0;
+  // 佇列清空時，「佇列是空的」等人都走完才出現
+  const empty = document.querySelector('#queue-view .queue-empty');
+  if (empty && gone.length) empty.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: wait + 300, fill: 'backwards' });
+  const old = new Map(before.map((b) => [b.key, b.rect]));
+  for (const node of items) {
+    const from = old.get(node.dataset.key);
+    const now = node.getBoundingClientRect();
+    node.animate(from
+      ? [{ transform: `translateX(${from.left - now.left}px)` }, { transform: 'none' }]
+      : [{ opacity: 0, transform: 'translateX(60px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 380, delay: wait, easing: EASE, fill: 'backwards' });
+  }
+}
+
+/** 堆疊：變多是 push()（從上面落下），少一筆是 pop()（往上彈出），一次清空是 clear()。 */
+function animateStack(sizeBefore, size, before) {
+  if (REDUCED_MOTION) return;
+  if (size > sizeBefore) {
+    document.querySelector('#stack-view li').animate(
+      [{ transform: 'translateY(-36px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: EASE });
+  } else {
+    const gone = size === 0 ? before : before.slice(0, sizeBefore - size);
+    gone.forEach((item, i) => ghost(item,
+      [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-44px)', opacity: 0 }], { duration: 420, delay: i * 50, easing: EASE }));
+  }
+}
+
+/** 衝堂：把 retainAll() 算出的交集在集合面板與課表上同時閃紅。 */
+function flashIntersection(c) {
+  if (!c) return;
+  const hit = new Set(c.slots.filter((s) => state.occupied.includes(s)));
+  const nodes = [...document.querySelectorAll('.set-item')].filter((n) => hit.has(Number(n.dataset.slot)));
+  nodes.push(...document.querySelectorAll(`.tt-block[data-code="${c.conflictWith}"]`));
+  for (const n of nodes) {
+    n.classList.add('is-hit');
+    setTimeout(() => n.classList.remove('is-hit'), 1600);
+  }
+}
+
+/**
+ * 今天最值得看的佇列：我被遞補的課 > 正在看的課（有人離開才算）> 離開人數最多的課。
+ * 不挑的話，遞補多半發生在沒顯示的課上，玩家看不到。
+ */
+function dayFocus(before, after) {
+  const left = before.courses.map((c, i) => {
+    const now = new Set(after.courses[i].waitlist);
+    return { code: c.code, mine: c.myPosition > 0 && after.courses[i].taken, count: c.waitlist.filter((n) => !now.has(n)).length };
+  }).filter((x) => x.count > 0);
+  const best = left.find((x) => x.mine) || left.find((x) => x.code === ui.selectedCode)
+    || left.sort((a, b) => b.count - a.count)[0];
+  return best ? best.code : null;
+}
+
+/** 換日：整頁蓋上日期大字與當天統計，約 1 秒；點一下或按任意鍵可以跳過。 */
+async function dayTransition(msg) {
+  const [, adds = 0, waits = 0, drops = 0] = msg.match(/加選 (\d+) 次、排候補 (\d+) 次、退選 (\d+) 次/) || [];
+  const num = el('span', { className: 'day-num', text: pad2(state.day) });
+  const stat = (label, n) => el('span', {}, label, el('b', { text: n }));
+  const box = el('div', { className: 'day-cut', 'aria-hidden': 'true' },
+    el('div', { className: 'day-inner' },
+      el('p', { className: 'day-word' }, 'DAY ', num),
+      el('p', { className: 'day-stats' }, stat('加選', adds), stat('候補', waits), stat('退選', drops))));
+  document.body.append(box);
+  let skip;
+  const skipped = new Promise((resolve) => { skip = resolve; });
+  const pause = (ms) => Promise.race([sleep(ms), skipped]);
+  box.addEventListener('pointerdown', skip);
+  document.addEventListener('keydown', skip);
+  try {
+    const [json] = await Promise.all([system.getStateJson(), pause(400)]);
+    const next = JSON.parse(json);
+    num.textContent = next.finished ? 'END' : pad2(next.day);
+    num.classList.add('is-flip');
+    // 蓋板還在時，先把透視面板換成要演的那門課（仍是昨天的佇列），掀開後才從這裡開始動
+    ui.focusCode = dayFocus(state, next);
+    renderInspector();
+    await pause(560);
+    state = next;
+  } finally {
+    document.removeEventListener('keydown', skip);
+    box.classList.add('is-out');
+    setTimeout(() => box.remove(), 320);
+  }
+  render();           // 蓋板收起時才重畫，佇列與課表的動畫看得到
 }
 
 start();
