@@ -201,6 +201,7 @@ const seconds = (ms) => (ms / 1000).toFixed(1) + 's';
 /** 開始載入動畫：建立進度格、啟動計時器、小知識輪播與標題打字循環。 */
 function bootStart() {
   $('boot-bar').replaceChildren(...Array.from({ length: BOOT_CELLS }, () => el('i')));
+  cubeBuild();
   boot.startedAt = boot.stepStartedAt = performance.now();
   boot.timer = setInterval(bootTick, 80);
   showTip();
@@ -263,6 +264,8 @@ function bootTick() {
     cell.className = i < on ? 'is-on' : (i === on && boot.progress < 100 ? 'is-head' : '');
   });
 
+  cubeProgress(boot.progress);
+
   const pct = Math.floor(boot.progress);
   $('boot-pct').firstChild.textContent = String(pct).padStart(3, '0');
   $('boot-progress').setAttribute('aria-valuenow', String(pct));
@@ -324,7 +327,7 @@ async function bootFinish() {
   stopTitleLoop();                     // 標題停在完整的 ENROLLFLOW
 
   if (!REDUCED_MOTION) {
-    await sleep(500);                  // 讓人看一眼 READY
+    await cubeFlatten();               // 立體課表轉成正上方視角，變回一張平面課表
     $('loading').classList.add('is-exit');
     await sleep(420);                  // 等卡片收起（對應 style.css 的 wipe-up）
   }
@@ -337,6 +340,93 @@ async function bootFinish() {
   }
   // 每次進入系統都先看規則：等主畫面浮現得差不多再跳出
   setTimeout(() => openRules($('btn-rules')), REDUCED_MOTION ? 0 : 650);
+}
+
+// ------------------------------------------------------------
+// 載入畫面的立體課表
+// ------------------------------------------------------------
+//
+// 用 CSS 3D 做，不載入任何 3D 函式庫：載入畫面本身不能再多等一個下載。
+// 自動擺動寫成 CSS 動畫，由瀏覽器的合成執行緒播放，CheerpJ 佔住主執行緒時也比較不會卡住。
+
+/** 落進課表的課：[課號, 星期, 開始節次, 節數]。取自 CourseData 的一組不衝堂課表（15 學分）。 */
+const CUBE_BLOCKS = [
+  ['2213', 1, 3, 2], ['2210', 3, 1, 2], ['2216', 1, 6, 3], ['2219', 3, 3, 2], ['2236', 4, 6, 2], ['2242', 2, 1, 2],
+  ['2210', 1, 2, 1], ['2223', 5, 8, 2], ['2213', 2, 9, 1], ['2219', 5, 5, 1], ['2219', 1, 10, 1],
+];
+
+/** 視角（度）：yaw 是水平旋轉、pitch 是俯角。方塊只做了看得到的三個面，所以 yaw 要留在 -80 到 -10 之間。 */
+const cube = { yaw: -40, pitch: 56, drag: null, moved: false, off: new AbortController() };
+
+/** 建立地板格線、星期與節次標示、每堂課的方塊與落點虛線框。 */
+function cubeBuild() {
+  const floor = $('cube-floor');
+  const at = (day, from, len) => ({ left: `calc(${day - 1} * var(--cw))`, top: `calc(${from - 1} * var(--ch))`, height: `calc(${len} * var(--ch))` });
+  floor.replaceChildren(
+    ...[1, 2, 3, 4, 5].map((d) => el('span', { className: 'cube-day', text: WEEKDAYS[d], style: { left: `calc(${d - 1} * var(--cw))` } })),
+    ...CUBE_BLOCKS.map(([, day, from, len]) => el('i', { className: 'cube-target', style: at(day, from, len) })),
+    ...CUBE_BLOCKS.map(([code, day, from, len]) => {
+      const block = el('div', { className: 'cube-block', style: at(day, from, len) },
+        el('i', { className: 'cube-west' }), el('i', { className: 'cube-south' }), el('b', { className: 'cube-top', text: code }));
+      block.addEventListener('click', () => cubeHop(block));
+      return block;
+    }));
+  cubeAim();
+
+  const stage = $('cube-stage');
+  stage.addEventListener('pointerdown', (e) => {
+    cube.drag = { x: e.clientX, y: e.clientY, yaw: cube.yaw, pitch: cube.pitch };
+    cube.moved = false;
+  }, { signal: cube.off.signal });
+  window.addEventListener('pointermove', (e) => {
+    if (!cube.drag) return;
+    const dx = e.clientX - cube.drag.x;
+    const dy = e.clientY - cube.drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) cube.moved = true;
+    cube.yaw = Math.min(-20, Math.max(-70, cube.drag.yaw - dx * 0.25));
+    cube.pitch = Math.min(74, Math.max(28, cube.drag.pitch - dy * 0.2));
+    cubeAim();
+  }, { signal: cube.off.signal });
+  for (const type of ['pointerup', 'pointercancel']) {
+    window.addEventListener(type, () => { cube.drag = null; }, { signal: cube.off.signal });
+  }
+}
+
+/** 把目前視角寫進 transform。 */
+function cubeAim() {
+  $('cube-orbit').style.transform = `rotateX(${cube.pitch}deg) rotateZ(${cube.yaw}deg)`;
+}
+
+/** 進度換算成「已經落下幾堂課」，最後一堂留到 100%。 */
+function cubeProgress(progress) {
+  const landed = Math.min(CUBE_BLOCKS.length, Math.floor(progress / 100 * CUBE_BLOCKS.length + 0.35));
+  document.querySelectorAll('.cube-block').forEach((block, i) => block.classList.toggle('is-in', i < landed));
+}
+
+/** 點方塊：跳起來再落回原位。拖曳旋轉放開時不算點擊。 */
+function cubeHop(block) {
+  if (cube.moved || REDUCED_MOTION || !block.classList.contains('is-in')) return;
+  block.animate([
+    { transform: 'translateZ(0)', easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    { transform: 'translateZ(110px)', easing: 'cubic-bezier(0.6, 0, 0.9, 0.4)', offset: 0.5 },
+    { transform: 'translateZ(0)' },
+  ], { duration: 620 });
+}
+
+/** 載入完成：視角轉到正上方，方塊壓平，立體課表變回平面課表。 */
+async function cubeFlatten() {
+  cube.off.abort();                    // 之後不再需要拖曳
+  const options = { duration: 620, delay: 260, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' };
+  const swing = $('cube-swing');
+  const now = getComputedStyle(swing).transform;
+  swing.style.animation = 'none';
+  $('cube-stage').classList.add('is-flat');
+  const turns = [
+    swing.animate([{ transform: now === 'none' ? 'rotateZ(0deg)' : now }, { transform: 'rotateZ(0deg)' }], options),
+    $('cube-orbit').animate([{ transform: $('cube-orbit').style.transform }, { transform: 'rotateX(0deg) rotateZ(0deg)' }], options),
+  ];
+  await Promise.race([Promise.all(turns.map((t) => t.finished)), sleep(1200)]);
+  await sleep(240);
 }
 
 // ------------------------------------------------------------
@@ -385,6 +475,7 @@ function bootFail(err) {
   clearInterval(boot.tipTimer);
   stopTitleLoop();
   $('boot-bar').classList.add('is-error');
+  $('cube-stage').classList.add('is-error');
   const msg = $('loading-msg');
   msg.classList.add('is-error');
   msg.textContent = '載入失敗：' + err + '。請確認是用 server.py 或 GitHub Pages 開啟，而不是直接雙擊 HTML 檔。';
