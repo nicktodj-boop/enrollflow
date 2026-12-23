@@ -859,7 +859,7 @@ button, input { font: inherit; color: inherit; }
 .stack-view li:first-child { border: var(--border-rule) solid var(--ink); font-weight: 700; }
 .stack-view li:first-child::after { content: "TOP"; font-size: 10px; letter-spacing: 0.08em; color: var(--violet-ink); align-self: center; }
 .stack-view .stack-empty { border-style: dashed; color: var(--ink-muted); font-weight: 400; }
-.stack-view .stack-empty::after { content: none; }
+.stack-view li.stack-empty::after { content: none; }
 
 /* 集合：大括號包住時段編碼 */
 .set-view { margin: 0; font-size: 13px; line-height: 2; word-break: break-word; }
@@ -909,6 +909,69 @@ button, input { font: inherit; color: inherit; }
 .toast-text { margin: 2px 0 0; font-size: 13px; font-weight: 500; }
 .toast-close { border: 0; background: transparent; color: var(--on-lime); cursor: pointer; font-size: 16px; line-height: 1; padding: 0; }
 @keyframes slide-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
+
+/* ===================== ⑦ 資料結構動畫 ===================== */
+/* 殘影蓋章：lime = 遞補成功、alert = 被跳過 */
+.fx-stamp {
+  position: absolute;
+  left: 50%; top: 50%;
+  padding: 1px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  transform: translate(-50%, -50%) rotate(-8deg);
+  animation: stamp 200ms steps(3) 180ms both;
+}
+.fx-stamp.is-ok { background: var(--lime); color: var(--on-lime); }
+.fx-stamp.is-skip { background: var(--alert); color: var(--surface-100); }
+.stack-view li.fx-ghost { background: var(--surface-000); }
+@keyframes stamp { from { opacity: 0; transform: translate(-50%, -50%) rotate(-8deg) scale(2); } to { opacity: 1; transform: translate(-50%, -50%) rotate(-8deg); } }
+
+/* 桌機版上方列固定：捲到透視面板時也按得到「下一天」，才看得到佇列遞補 */
+@media (min-width: 1181px) {
+  .topbar { position: sticky; top: 0; z-index: 10; }
+  /* 透視面板貼在視窗底部：一般筆電不用往下捲，操作時就看得到資料結構在動；嫌擋可以收合 */
+  .inspector { position: sticky; bottom: 0; z-index: 9; border-top: var(--border-rule) solid var(--ink); }
+  .inspector-summary { padding-block: var(--space-2); }
+  .inspect { padding-block: var(--space-3) var(--space-3); }
+  .inspect-title { margin-bottom: var(--space-2); }
+  .inspect-note { display: none; }
+  .stack-view, .set-view { max-height: 96px; overflow-y: auto; }
+}
+
+/* 剛選上的課：由上往下刷出，底色從 violet（自己加選）或 lime（遞補）變回 ink */
+.tt-block.is-new { animation: tt-reveal 420ms steps(8) both, tt-violet 900ms steps(6) both; }
+.tt-block.is-filled { animation: tt-reveal 420ms steps(8) both, tt-lime 2400ms steps(8) both; }
+@keyframes tt-reveal { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0); } }
+@keyframes tt-violet { 0%, 45% { background: var(--violet); color: var(--on-violet); } }
+@keyframes tt-lime { 0%, 70% { background: var(--lime); color: var(--on-lime); } }
+
+.set-item.is-new { animation: set-in 700ms steps(6) both; }
+@keyframes set-in { 0% { background: var(--violet); color: var(--on-violet); } }
+.set-item.is-hit, .tt-block.is-hit { animation: hit 400ms steps(1) 4; }
+@keyframes hit { 0%, 50% { background: var(--alert); color: var(--surface-100); } }
+
+/* 換日蓋板 */
+.day-cut {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  align-items: center;
+  background: var(--violet);
+  color: var(--on-violet);
+  animation: cut-in 240ms steps(6) both;
+}
+.day-cut.is-out { animation: cut-out 300ms steps(7) both; }
+@keyframes cut-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes cut-out { from { clip-path: inset(0); } to { clip-path: inset(0 0 0 100%); } }
+.day-inner { padding-inline: max(var(--space-6), 6vw); }
+.day-word { margin: 0; font-family: var(--font-display); font-size: clamp(120px, 30vw, 420px); line-height: 0.85; }
+.day-num { display: inline-block; }
+.day-num.is-flip { animation: num-in 220ms steps(5) both; }
+@keyframes num-in { from { clip-path: inset(100% 0 0 0); transform: translateY(40%); } to { clip-path: inset(0); transform: none; } }
+.day-stats { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-8); margin: var(--space-6) 0 0; font-size: 16px; font-weight: 700; }
+.day-stats b { margin-left: var(--space-2); font-family: var(--font-num); font-size: 32px; font-weight: 600; }
 
 /* ===================== 響應式 ===================== */
 @media (max-width: 1180px) {
