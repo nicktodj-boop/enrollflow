@@ -33,7 +33,7 @@
 
 ### 1. Open Project（終端機版）
 
-用 NetBeans、IntelliJ IDEA、Eclipse 或 VS Code 開啟這個資料夾（Maven 專案，設定檔是 `pom.xml`），執行 `g9.enrollflow.Main`。
+用 NetBeans、IntelliJ IDEA、Eclipse 或 VS Code 開啟這個資料夾（Maven 專案，設定檔是 `pom.xml`），執行 `g07.enrollflow.Main`。
 
 - 需要 JDK 9 以上：程式守 Java 8 語法，`pom.xml` 用 `maven.compiler.release = 8` 編譯，這個參數要 JDK 9 以上才支援。
 - IDE 會依 `pom.xml` 自動下載 JUnit。
@@ -42,7 +42,7 @@
 
 ```bash
 javac --release 8 -encoding UTF-8 -d out $(find src/main/java -name '*.java')
-java -cp out g9.enrollflow.Main
+java -cp out g07.enrollflow.Main
 ```
 
 進入後輸入字母操作：

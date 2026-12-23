@@ -135,7 +135,7 @@ async function start() {
       const appDirectory = new URL('.', window.location.href).pathname;
       setBootStep(2);
       const lib = await cheerpjRunLibrary(`/app${appDirectory}`);
-      const CourseSystem = await lib.g9.enrollflow.CourseSystem;
+      const CourseSystem = await lib.g07.enrollflow.CourseSystem;
       setBootStep(3);
       system = await new CourseSystem();
       state = JSON.parse(await system.getStateJson());
