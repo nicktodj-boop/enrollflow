@@ -15,7 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * {@link CourseSystem} 的選課規則測試，對應設計檔第 3.3–3.5 節與第 3.8 節的邊界情況清單。
+ * {@link CourseSystem} 的選課規則測試，涵蓋加選、候補、復原、每日操作次數與邊界情況。
  *
  * <p>每個測試都開一局固定種子的新局（第 1 天、還沒有人選課），
  * 再用模擬同學把課程填滿或排候補，排出想測的情境。</p>

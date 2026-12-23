@@ -34,7 +34,7 @@ public class CourseSystem {
 
     /**
      * 模擬同學人數，大二、大三各一半。34 門課、每門 5–8 個名額，
-     * 60 人才會讓必修班額滿、出現候補（估算見 選課系統設計.md 第 3.2 節）。
+     * 60 人才會讓必修班額滿、出現候補。
      */
     static final int SIMULATED_STUDENTS = 60;
 
@@ -94,7 +94,7 @@ public class CourseSystem {
      * 開新局：重建課程與學生資料，回到第 1 天。
      *
      * @param seed        亂數種子；0 表示每次不同。用 int 而非 long，因為 JS 傳 long 給 Java 需要 BigInt
-     * @param missionMode 是否開啟任務模式（第二階段功能）
+     * @param missionMode 是否開啟任務模式（目前只記錄，還沒有作用）
      */
     public void newGame(int seed, boolean missionMode) {
         courses.clear();
@@ -259,7 +259,7 @@ public class CourseSystem {
     }
 
     /**
-     * 復原上一步：pop 復原堆疊頂端，依 {@link ActionType} 做反向操作（規則見設計檔第 3.5 節）。
+     * 復原上一步：pop 復原堆疊頂端，依 {@link ActionType} 做反向操作。
      *
      * <p>復原成功會還回今天一次操作；無法復原時回傳 ok:false，次數不還。</p>
      *
