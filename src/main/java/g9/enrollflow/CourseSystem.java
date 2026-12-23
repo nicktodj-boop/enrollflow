@@ -41,8 +41,12 @@ public class CourseSystem {
     /** 玩家的年級（大二）。 */
     static final int PLAYER_GRADE = 2;
 
-    /** 復原最多記幾步。 */
-    static final int UNDO_LIMIT = 10;
+    /**
+     * 玩家每天最多操作幾次。加選、退選、排候補、取消候補「成功」才算一次，被規則擋下不算；
+     * 復原成功會還回一次；沒用完的不累積到隔天。沒有這個上限，第 1 天就能把課選滿，後面的天數沒有意義。
+     * 模擬同學不受限制。
+     */
+    public static final int DAILY_OPS = 2;
 
     /** 課號 → 課程；LinkedHashMap 保留 CourseData 的排列順序。 */
     private final Map<String, Course> courses = new LinkedHashMap<String, Course>();
@@ -57,6 +61,7 @@ public class CourseSystem {
      * 玩家的復原紀錄，頂端是最近一次操作。
      * Java 官方建議用 {@link Deque} 當堆疊（{@code java.util.Stack} 是舊類別）：
      * {@code push()} 放到頂端、{@code pop()} 取出頂端、{@code peek()} 查看頂端。
+     * 每次操作 push 一筆、換日清空，所以最多 {@value #DAILY_OPS} 筆。
      */
     private final Deque<Action> undoStack = new ArrayDeque<Action>();
 
@@ -66,6 +71,8 @@ public class CourseSystem {
     private Student player;
     private Simulator simulator;
     private int day;
+    /** 今天已經用掉的操作次數，換日歸零。 */
+    private int opsUsed;
     private boolean missionMode;
 
     /**
@@ -117,7 +124,8 @@ public class CourseSystem {
         simulator.assignWishlists(simulated, new ArrayList<Course>(courses.values()));
         this.missionMode = missionMode;
         day = 1;
-        log.add("加退選開始，共 " + TOTAL_DAYS + " 天；學分需在 " + Student.MIN_CREDITS + "–" + Student.MAX_CREDITS + " 之間");
+        opsUsed = 0;
+        log.add("加退選開始，共 " + TOTAL_DAYS + " 天，每天最多操作 " + DAILY_OPS + " 次；學分需在 " + Student.MIN_CREDITS + "–" + Student.MAX_CREDITS + " 之間");
     }
 
     // ===================== 玩家操作 =====================
@@ -129,8 +137,9 @@ public class CourseSystem {
      * @return JSON；額滿時 ok 為 false，並加上 {@code "canWait":true} 讓畫面詢問是否排候補
      */
     public String addCourse(String code) {
-        if (isFinished()) {
-            return JsonWriter.result(false, "加退選期已結束");
+        String blocked = blockedReason();
+        if (blocked != null) {
+            return JsonWriter.result(false, blocked);
         }
         Course c = findCourse(code);
         Check check = checkAdd(player, c);
@@ -162,7 +171,7 @@ public class CourseSystem {
                 break;
         }
         enroll(player, c);
-        pushUndo(new Action(ActionType.ADD, c.getCode()));
+        useOp(new Action(ActionType.ADD, c.getCode()));
         lastOp = "add()";                                     // 課號加進已選 Set、時段加進已佔 Set
         record("你加選 " + c);
         return JsonWriter.result(true, "加選成功：" + c + "，目前 " + player.getCredits() + " 學分");
@@ -175,8 +184,9 @@ public class CourseSystem {
      * @return JSON，msg 含遞補結果
      */
     public String dropCourse(String code) {
-        if (isFinished()) {
-            return JsonWriter.result(false, "加退選期已結束");
+        String blocked = blockedReason();
+        if (blocked != null) {
+            return JsonWriter.result(false, blocked);
         }
         Course c = findCourse(code);
         if (c == null) {
@@ -186,7 +196,7 @@ public class CourseSystem {
             return JsonWriter.result(false, "你沒有選 " + c);
         }
         unenroll(player, c);
-        pushUndo(new Action(ActionType.DROP, c.getCode()));
+        useOp(new Action(ActionType.DROP, c.getCode()));
         lastOp = "remove()";
         record("你退選 " + c);
         List<String> fills = fillFromWaitlist(c);             // 有人遞補時 lastOp 會變成 poll()
@@ -201,8 +211,9 @@ public class CourseSystem {
      * @return JSON，加上 {@code "position"} 欄位表示目前順位
      */
     public String joinWaitlist(String code) {
-        if (isFinished()) {
-            return JsonWriter.result(false, "加退選期已結束");
+        String blocked = blockedReason();
+        if (blocked != null) {
+            return JsonWriter.result(false, blocked);
         }
         Course c = findCourse(code);
         Check check = checkJoin(player, c);
@@ -210,7 +221,7 @@ public class CourseSystem {
             return JsonWriter.result(false, joinProblem(check, c));
         }
         joinQueue(player, c);
-        pushUndo(new Action(ActionType.JOIN_WAIT, c.getCode()));
+        useOp(new Action(ActionType.JOIN_WAIT, c.getCode()));
         lastOp = "offer()";                                   // 加到佇列隊尾
         int position = c.waitlistPosition(player);
         record("你排入 " + c + " 候補，目前第 " + position + " 位");
@@ -228,8 +239,9 @@ public class CourseSystem {
      * @return JSON
      */
     public String leaveWaitlist(String code) {
-        if (isFinished()) {
-            return JsonWriter.result(false, "加退選期已結束");
+        String blocked = blockedReason();
+        if (blocked != null) {
+            return JsonWriter.result(false, blocked);
         }
         Course c = findCourse(code);
         if (c == null) {
@@ -240,7 +252,7 @@ public class CourseSystem {
             return JsonWriter.result(false, "你沒有排 " + c + " 的候補");
         }
         leaveQueue(player, c);
-        pushUndo(new Action(ActionType.LEAVE_WAIT, c.getCode(), position));
+        useOp(new Action(ActionType.LEAVE_WAIT, c.getCode(), position));
         lastOp = "remove()";
         record("你取消 " + c + " 候補（原本第 " + position + " 位）");
         return JsonWriter.result(true, "已取消 " + c + " 候補，後面的人往前一位");
@@ -248,6 +260,8 @@ public class CourseSystem {
 
     /**
      * 復原上一步：pop 復原堆疊頂端，依 {@link ActionType} 做反向操作（規則見設計檔第 3.5 節）。
+     *
+     * <p>復原成功會還回今天一次操作；無法復原時回傳 ok:false，次數不還。</p>
      *
      * <p>反向操作本身不再 push，所以不能「復原的復原」。遞補、模擬同學的動作也不會被撤銷：
      * 堆疊只記得玩家自己做過什麼，別人的動作已經發生了。</p>
@@ -267,6 +281,7 @@ public class CourseSystem {
         Action a = undoStack.pop();                           // 取出最近一次操作
         Course c = courses.get(a.getCourseCode());
         String msg;
+        boolean ok = true;
         switch (a.getType()) {
             case ADD: {
                 // 加選 → 退選；空出的名額照樣遞補，遞補結果不會再被復原
@@ -288,6 +303,7 @@ public class CourseSystem {
                     msg = "名額已被候補的人補走，無法直接選回 " + c + "，已改排候補第 "
                             + c.waitlistPosition(player) + " 位";
                 } else {
+                    ok = false;
                     msg = "無法復原退選 " + c + "：" + reasonOf(check);
                 }
                 record("復原：" + msg);
@@ -306,16 +322,21 @@ public class CourseSystem {
                     msg = "已重新排入 " + c + " 候補，但原本第 " + a.getPosition()
                             + " 位拿不回來，只能排到隊尾第 " + c.waitlistPosition(player) + " 位";
                 } else {
+                    ok = false;
                     msg = "無法重新排候補：" + joinProblem(check, c);
                 }
                 record("復原：" + msg);
                 break;
             }
             default:
+                ok = false;
                 msg = "未知的操作";
         }
+        if (ok) {
+            opsUsed--;                                        // 復原成功才還回一次
+        }
         lastOp = "pop()";
-        return JsonWriter.result(true, msg);
+        return JsonWriter.result(ok, msg);
     }
 
     /**
@@ -341,6 +362,7 @@ public class CourseSystem {
 
         undoStack.clear();                                    // 前一天的操作不能再復原
         lastOp = "clear()";
+        opsUsed = 0;                                          // 沒用完的次數不累積
         day++;
         if (isFinished()) {
             log.add("加退選結束：你選上 " + player.getCourseCodes().size() + " 門課，共 "
@@ -541,15 +563,29 @@ public class CourseSystem {
     }
 
     /**
-     * push 一筆操作到復原堆疊；超過 {@value #UNDO_LIMIT} 筆時丟掉最舊的（堆疊底部）。
+     * 檢查玩家現在能不能操作。
      *
-     * @param action 玩家剛完成的操作
+     * @return 不能操作的原因；可以操作時回傳 null
      */
-    private void pushUndo(Action action) {
-        undoStack.push(action);
-        if (undoStack.size() > UNDO_LIMIT) {
-            undoStack.removeLast();                           // ArrayDeque 的尾端就是堆疊底部
+    private String blockedReason() {
+        if (isFinished()) {
+            return "加退選期已結束";
         }
+        if (getOpsLeft() == 0) {
+            return "今天的 " + DAILY_OPS + " 次操作已經用完，按「下一天」再繼續"
+                    + (undoStack.isEmpty() ? "" : "，或先復原上一步");
+        }
+        return null;
+    }
+
+    /**
+     * 操作成功後呼叫：用掉今天一次操作，並 push 到復原堆疊。
+     *
+     * @param action 剛完成的操作
+     */
+    private void useOp(Action action) {
+        opsUsed++;
+        undoStack.push(action);
     }
 
     // ===================== 訊息工具 =====================
@@ -687,6 +723,11 @@ public class CourseSystem {
         return day;
     }
 
+    /** @return 今天還能操作幾次；加退選結束後為 0 */
+    public int getOpsLeft() {
+        return isFinished() ? 0 : DAILY_OPS - opsUsed;
+    }
+
     /** @return 指定課號的課程，查不到回傳 null（給測試與模擬器使用） */
     Course getCourse(String code) {
         return courses.get(code);
@@ -757,7 +798,7 @@ public class CourseSystem {
     }
 
     /**
-     * 終端機版用的狀態文字：天數、學分、已選課程、候補順位。
+     * 終端機版用的狀態文字：天數、學分、今天剩餘操作次數、已選課程、候補順位。
      *
      * @return 多行文字
      */
@@ -766,6 +807,7 @@ public class CourseSystem {
         sb.append(" 第 ").append(Math.min(day, TOTAL_DAYS)).append(" / ").append(TOTAL_DAYS).append(" 天")
                 .append(isFinished() ? "（已結束）" : "")
                 .append("　學分 ").append(player.getCredits()).append(" / ").append(Student.MAX_CREDITS)
+                .append("　今天還能操作 ").append(getOpsLeft()).append(" / ").append(DAILY_OPS).append(" 次")
                 .append("　可復原 ").append(undoStack.size()).append(" 步\n");
         sb.append(" 已選：");
         if (player.getCourseCodes().isEmpty()) {
@@ -811,7 +853,7 @@ public class CourseSystem {
      *
      * <p>欄位一覽（網頁 docs/app.js 依這些名稱讀取）：</p>
      * <ul>
-     *   <li>{@code day, totalDays, finished, credits, maxCredits, minCredits, passed, missionMode, undoSize, lastOp}</li>
+     *   <li>{@code day, totalDays, finished, credits, maxCredits, minCredits, passed, missionMode, dailyOps, opsLeft, undoSize, lastOp}</li>
      *   <li>{@code courses[]}：每門課的基本資料（含 {@code grade} 年級、{@code required} 必修）、名額、候補名單 {@code waitlist[]}（隊首在前），
      *       以及從玩家角度算出的 {@code taken}、{@code myPosition}、{@code conflictWith}、
      *       {@code sameSubjectWith}（已選的同科目別班課號）</li>
@@ -836,6 +878,8 @@ public class CourseSystem {
                 .field("passed", isPassed())
                 .field("missionMode", missionMode)
                 .field("studentCount", students.size())
+                .field("dailyOps", DAILY_OPS)
+                .field("opsLeft", getOpsLeft())
                 .field("undoSize", undoStack.size())
                 .field("lastOp", lastOp);
 

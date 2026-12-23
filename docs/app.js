@@ -39,6 +39,7 @@ let state = null;
 /** 畫面自己的狀態：哪門課被選取、滑鼠停在哪門課、篩選條件。這些不需要 Java 知道。 */
 const ui = {
   selectedCode: null,
+  focusCode: null,        // 換日後透視面板先演哪一門課的遞補；玩家下一次操作就清掉
   hoverCode: null,
   keyword: '',
   weekday: 0,
@@ -200,6 +201,7 @@ const seconds = (ms) => (ms / 1000).toFixed(1) + 's';
 /** 開始載入動畫：建立進度格、啟動計時器、小知識輪播與標題打字循環。 */
 function bootStart() {
   $('boot-bar').replaceChildren(...Array.from({ length: BOOT_CELLS }, () => el('i')));
+  cubeBuild();
   boot.startedAt = boot.stepStartedAt = performance.now();
   boot.timer = setInterval(bootTick, 80);
   showTip();
@@ -262,6 +264,8 @@ function bootTick() {
     cell.className = i < on ? 'is-on' : (i === on && boot.progress < 100 ? 'is-head' : '');
   });
 
+  cubeProgress(boot.progress);
+
   const pct = Math.floor(boot.progress);
   $('boot-pct').firstChild.textContent = String(pct).padStart(3, '0');
   $('boot-progress').setAttribute('aria-valuenow', String(pct));
@@ -323,7 +327,7 @@ async function bootFinish() {
   stopTitleLoop();                     // 標題停在完整的 ENROLLFLOW
 
   if (!REDUCED_MOTION) {
-    await sleep(500);                  // 讓人看一眼 READY
+    await cubeFlatten();               // 立體課表轉成正上方視角，變回一張平面課表
     $('loading').classList.add('is-exit');
     await sleep(420);                  // 等卡片收起（對應 style.css 的 wipe-up）
   }
@@ -336,6 +340,206 @@ async function bootFinish() {
   }
   // 每次進入系統都先看規則：等主畫面浮現得差不多再跳出
   setTimeout(() => openRules($('btn-rules')), REDUCED_MOTION ? 0 : 650);
+}
+
+// ------------------------------------------------------------
+// 載入畫面的立體課表
+// ------------------------------------------------------------
+//
+// 用 CSS 3D 做，不載入任何 3D 函式庫：載入畫面本身不能再多等一個下載。
+// 沒人操作時自己表演：課表持續旋轉、方塊輪流跳起來；一有人拖曳或點擊就讓給他，停手幾秒後再接著演。
+// 持續旋轉交給 Web Animations 播放，由瀏覽器的合成執行緒處理，CheerpJ 佔住主執行緒時也比較不會卡住。
+
+/** 落進課表的課：[課號, 星期, 開始節次, 節數]。取自 CourseData 的一組不衝堂課表（15 學分）。 */
+const CUBE_BLOCKS = [
+  ['2213', 1, 3, 2], ['2210', 3, 1, 2], ['2216', 1, 6, 3], ['2219', 3, 3, 2], ['2236', 4, 6, 2], ['2242', 2, 1, 2],
+  ['2210', 1, 2, 1], ['2223', 5, 8, 2], ['2213', 2, 9, 1], ['2219', 5, 5, 1], ['2219', 1, 10, 1],
+];
+
+/** 自動旋轉一圈的時間、停手多久後恢復表演、每隔多久演一段（毫秒）。 */
+const CUBE_TURN = 24000;
+const CUBE_IDLE = 2500;
+const CUBE_BEAT = 1500;
+
+/**
+ * 立體課表的狀態。yaw、pitch 是玩家拖曳出來的水平角與俯角（度），自動旋轉的角度另外加在上面；
+ * rate 是自動旋轉的倍速，touched 是最近一次有人操作的時間。
+ */
+const cube = { yaw: -40, pitch: 56, rate: 1, touched: -Infinity, beat: 0, spin: null, show: 0, ramp: 0, target: 1, drag: null, moved: false, off: new AbortController() };
+
+/** 建立地板格線、星期與節次標示、每堂課的方塊與落點虛線框。 */
+function cubeBuild() {
+  const floor = $('cube-floor');
+  const at = (day, from, len) => ({ left: `calc(${day - 1} * var(--cw))`, top: `calc(${from - 1} * var(--ch))`, height: `calc(${len} * var(--ch))` });
+  floor.replaceChildren(
+    ...[1, 2, 3, 4, 5].map((d) => el('span', { className: 'cube-day', text: WEEKDAYS[d], style: { left: `calc(${d - 1} * var(--cw))` } })),
+    ...CUBE_BLOCKS.map(([, day, from, len]) => el('i', { className: 'cube-target', style: at(day, from, len) })),
+    ...CUBE_BLOCKS.map(([code, day, from, len]) => {
+      const block = el('div', { className: 'cube-block', style: at(day, from, len) },
+        ...['north', 'east', 'south', 'west'].map((side) => el('i', { className: 'cube-' + side })), el('b', { className: 'cube-top', text: code }));
+      block.addEventListener('click', () => cubeHop(block));
+      return block;
+    }));
+  cubeAim();
+
+  const stage = $('cube-stage');
+  const listen = (target, type, fn) => target.addEventListener(type, fn, { signal: cube.off.signal });
+  listen(stage, 'pointerdown', (e) => {
+    cube.drag = { x: e.clientX, y: e.clientY, yaw: cube.yaw, pitch: cube.pitch, at: performance.now(), speed: 0 };
+    cube.moved = false;
+    cubeTouch(0);
+    stage.classList.add('is-touched');
+  });
+  // 滑鼠移上來就放慢，方塊才點得到；移開就恢復
+  listen(stage, 'pointermove', () => { if (!cube.drag) cubeTouch(0.3); });
+  listen(stage, 'pointerleave', () => { if (!cube.drag) cubeSpeed(1); });
+  listen(window, 'pointermove', (e) => {
+    const { drag } = cube;
+    if (!drag) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) cube.moved = true;
+    const before = cube.yaw;
+    cube.yaw = drag.yaw - dx * 0.4;
+    cube.pitch = Math.min(70, Math.max(28, drag.pitch - dy * 0.2));
+    const now = performance.now();
+    drag.speed = (cube.yaw - before) / Math.max(8, now - drag.at);
+    drag.at = now;
+    cubeTouch(0);
+    cubeAim();
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    listen(window, type, () => {
+      if (!cube.drag) return;
+      const { speed, at } = cube.drag;
+      cube.drag = null;
+      cubeTouch(0.3);
+      if (performance.now() - at < 80) cubeGlide(speed);   // 停住才放開的就不滑
+    });
+  }
+
+  if (REDUCED_MOTION) return;
+  cube.spin = $('cube-swing').animate([{ transform: 'rotateZ(0deg)' }, { transform: 'rotateZ(360deg)' }], { duration: CUBE_TURN, iterations: Infinity });
+  cube.show = setInterval(cubeShow, CUBE_BEAT);
+}
+
+/** 有人在操作：記下時間讓表演先停，並把自動旋轉調成指定倍速。 */
+function cubeTouch(rate) {
+  cube.touched = performance.now();
+  cubeSpeed(rate);
+}
+
+/** 自動旋轉漸漸變成指定倍速；拖曳時（0）立刻停。 */
+function cubeSpeed(target) {
+  if (!cube.spin || cube.target === target) return;
+  cube.target = target;
+  clearInterval(cube.ramp);
+  const step = () => {
+    cube.rate = target === 0 || Math.abs(target - cube.rate) < 0.05 ? target : cube.rate + (target - cube.rate) * 0.3;
+    cube.spin.updatePlaybackRate(cube.rate);
+    if (cube.rate === target) clearInterval(cube.ramp);
+  };
+  cube.ramp = setInterval(step, 60);
+  step();
+}
+
+/** 放開後順著拖曳的方向再滑一段。speed 的單位是度／毫秒。 */
+function cubeGlide(speed) {
+  let last = performance.now();
+  const step = (now) => {
+    if (cube.drag || cube.off.signal.aborted) return;
+    const dt = Math.min(40, Math.max(0, now - last));
+    last = now;
+    cube.yaw += speed * dt;
+    speed *= Math.exp(-dt / 280);
+    cubeAim();
+    if (Math.abs(speed) > 0.004) requestAnimationFrame(step);
+  };
+  if (!REDUCED_MOTION) requestAnimationFrame(step);
+}
+
+/** 沒人操作時演一段：兩次單獨跳、一次整排波浪，輪流進行。 */
+function cubeShow() {
+  if (cube.drag || performance.now() - cube.touched < CUBE_IDLE) return;
+  cubeSpeed(1);
+  const landed = [...document.querySelectorAll('.cube-block.is-in')];
+  if (!landed.length) return;
+  const pick = landed[Math.floor(Math.random() * landed.length)];
+  if (++cube.beat % 3 === 0 && landed.length > 2) cubeWave(pick);
+  else cubeLeap(pick, 120, 360);
+}
+
+/** 把目前視角寫進 transform。 */
+function cubeAim() {
+  $('cube-orbit').style.transform = `rotateX(${cube.pitch}deg) rotateZ(${cube.yaw}deg)`;
+}
+
+/** 進度換算成「已經落下幾堂課」，最後一堂留到 100%。 */
+function cubeProgress(progress) {
+  const landed = Math.min(CUBE_BLOCKS.length, Math.floor(progress / 100 * CUBE_BLOCKS.length + 0.35));
+  document.querySelectorAll('.cube-block').forEach((block, i) => block.classList.toggle('is-in', i < landed));
+}
+
+/** 方塊跳起 height 像素、轉 turn 度再落回原位；還在落下或跳到一半的不重複跳。 */
+function cubeLeap(block, height, turn, delay = 0) {
+  if (REDUCED_MOTION || block.getAnimations().length) return;
+  const pose = (z, angle) => `translateZ(${z}px) rotateZ(${angle}deg)`;
+  block.classList.toggle('is-lit', turn > 0);
+  block.animate([
+    { transform: pose(0, 0), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    { transform: pose(height, turn / 2), easing: 'cubic-bezier(0.6, 0, 0.9, 0.4)', offset: 0.5 },
+    { transform: pose(0, turn) },
+  ], { duration: turn ? 820 : 520, delay }).onfinish = () => block.classList.remove('is-lit');
+}
+
+/** 以一個方塊為中心，其他方塊依距離先後輕跳，像波浪往外傳。 */
+function cubeWave(center) {
+  for (const block of document.querySelectorAll('.cube-block.is-in')) {
+    const far = Math.hypot(block.offsetLeft - center.offsetLeft, block.offsetTop - center.offsetTop);
+    cubeLeap(block, 36, 0, far * 0.9);
+  }
+}
+
+/** 點方塊：它跳起來轉一圈，旁邊的跟著起伏。拖曳旋轉放開時不算點擊。 */
+function cubeHop(block) {
+  if (cube.moved || !block.classList.contains('is-in')) return;
+  cubeLeap(block, 150, 360);
+  cubeWave(block);
+}
+
+/** 停止自動表演（載入完成或失敗時）。 */
+function cubeStop() {
+  clearInterval(cube.show);
+  clearInterval(cube.ramp);
+  if (cube.spin) cube.spin.pause();
+}
+
+/** 載入完成：視角轉到正上方，方塊壓平，立體課表變回平面課表。 */
+async function cubeFlatten() {
+  cube.off.abort();                    // 之後不再需要拖曳
+  cubeStop();
+  const stage = $('cube-stage');
+  const orbit = $('cube-orbit');
+  const flat = 'rotateX(0deg) rotateZ(0deg)';
+  stage.classList.add('is-flat');
+  if (REDUCED_MOTION) {
+    orbit.style.transform = flat;
+    return sleep(240);
+  }
+  // 把自動旋轉的角度併進 yaw，再換算到 ±180 度內，回正時才會走比較近的方向
+  const spun = cube.spin.effect.getComputedTiming().progress * 360;
+  const yaw = ((cube.yaw + spun + 180) % 360 + 360) % 360 - 180;
+  cube.spin.cancel();
+  const sway = $('cube-sway');
+  const tilt = getComputedStyle(sway).transform;
+  sway.style.animation = 'none';
+  const options = { duration: 880, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' };
+  const turns = [
+    sway.animate([{ transform: tilt }, { transform: 'none' }], options),
+    orbit.animate([{ transform: `rotateX(${cube.pitch}deg) rotateZ(${yaw}deg)` }, { transform: flat }], options),
+  ];
+  await Promise.race([Promise.all(turns.map((t) => t.finished)), sleep(1200)]);
+  await sleep(240);
 }
 
 // ------------------------------------------------------------
@@ -357,6 +561,7 @@ function openRules(returnTo) {
       classmates: state.studentCount - 1,   // 扣掉玩家自己
       minCredits: state.minCredits,
       maxCredits: state.maxCredits,
+      dailyOps: state.dailyOps,
     };
     for (const b of document.querySelectorAll('#rules [data-rule]')) {
       if (values[b.dataset.rule] !== undefined) b.textContent = values[b.dataset.rule];
@@ -384,6 +589,8 @@ function bootFail(err) {
   clearInterval(boot.tipTimer);
   stopTitleLoop();
   $('boot-bar').classList.add('is-error');
+  $('cube-stage').classList.add('is-error');
+  cubeStop();
   const msg = $('loading-msg');
   msg.classList.add('is-error');
   msg.textContent = '載入失敗：' + err + '。請確認是用 server.py 或 GitHub Pages 開啟，而不是直接雙擊 HTML 檔。';
@@ -485,6 +692,7 @@ async function callJava(name, action, code) {
   }
   if (busy) return;
   busy = true;
+  ui.focusCode = null;
   setButtonsDisabled(true);
   try {
     const result = JSON.parse(await action());
@@ -498,7 +706,9 @@ async function callJava(name, action, code) {
         })
       : null;
     showMessage(result.msg, result.ok, followUp);
-    await refresh();
+    if (name === 'nextDay' && result.ok && !REDUCED_MOTION) await dayTransition(result.msg);
+    else await refresh();
+    if (!result.ok && state.lastOp === 'retainAll()') flashIntersection(findCourse(code));
   } catch (err) {
     showMessage('程式錯誤：' + err, false);
     console.error(err);
@@ -569,7 +779,7 @@ function render() {
   detectFilled();
 }
 
-/** ① 上方列：天數刻度、學分格、按鈕可否使用。 */
+/** ① 上方列：天數刻度、學分格、今天剩餘操作次數、按鈕可否使用。 */
 function renderTopbar() {
   const shownDay = Math.min(state.day, state.totalDays);
   $('day').textContent = pad2(shownDay);
@@ -584,6 +794,13 @@ function renderTopbar() {
   // 學分格：每格 1 學分
   $('credit-cells').replaceChildren(...Array.from({ length: state.maxCredits }, (_, i) =>
     el('i', { className: i < state.credits ? 'is-on' : '' })));
+
+  // 操作次數格：實心 = 還能用。用完時「下一天」變成 violet，提示接下來該按哪裡
+  $('ops-left').textContent = state.opsLeft;
+  $('daily-ops').textContent = state.dailyOps;
+  $('ops-cells').replaceChildren(...Array.from({ length: state.dailyOps }, (_, i) =>
+    el('i', { className: i < state.opsLeft ? 'is-on' : '' })));
+  $('btn-next').classList.toggle('is-cue', !state.finished && state.opsLeft === 0);
 
   if (!busy) {
     $('btn-undo').disabled = state.undoSize === 0;   // 復原堆疊為空時停用（設計檔 ①）
@@ -685,6 +902,7 @@ function courseRow(c) {
     'aria-expanded': String(selected),
     onClick: () => {
       ui.selectedCode = selected ? null : c.code;
+      ui.focusCode = null;
       renderCourses();
       renderTimetable();
       renderInspector();
@@ -710,10 +928,14 @@ function courseRow(c) {
 
 /** 選取課程後顯示的操作按鈕；依狀態只給有意義的選項，最後的判斷仍交給 Java。 */
 function courseActions(c, status) {
+  // 今天的次數用完（或加退選已結束）就停用按鈕，並說明原因；規則本身仍由 Java 把關
+  const locked = state.finished ? '加退選已結束，不能再操作。'
+    : state.opsLeft === 0 ? `今天的 ${state.dailyOps} 次操作已經用完，按「下一天」再繼續。` : '';
   const btn = (label, cls, name, fn) => el('button', {
     className: `btn btn-sm ${cls}`,
     type: 'button',
     text: label,
+    disabled: locked !== '',
     onClick: () => callJava(name, fn, c.code),
   });
 
@@ -739,7 +961,7 @@ function courseActions(c, status) {
   }
 
   return el('div', { className: 'course-actions' },
-    el('p', { className: 'course-hint' + (status.kind === 'conflict' || status.kind === 'same' ? ' is-alert' : ''), text: hint }),
+    el('p', { className: 'course-hint' + (!locked && (status.kind === 'conflict' || status.kind === 'same') ? ' is-alert' : ''), text: locked || hint }),
     ...buttons);
 }
 
@@ -782,6 +1004,10 @@ function place(node, day, period, span = 1) {
 /** 畫週課表：格線、已選的課、預覽中的課（含衝堂標示）。 */
 function renderTimetable() {
   const grid = $('timetable');
+  const taken = state.courses.filter((x) => x.taken).map((x) => x.code);
+  if (!fxChanged('timetable', [taken, ui.hoverCode, ui.selectedCode, state.day])) return;
+  const takenBefore = fx.taken;
+  fx.taken = new Set(taken);
   const nodes = [el('div', { className: 'tt-corner', style: { gridColumn: '1', gridRow: '1' } })];
 
   for (let d = 1; d <= 5; d++) {
@@ -802,8 +1028,10 @@ function renderTimetable() {
   // 已選的課：連續節次畫成一塊
   for (const c of state.courses.filter((x) => x.taken)) {
     for (const run of slotRuns(c.slots)) {
-      const cls = 'tt-block' + (c.code === culprit ? ' is-culprit' : '');
-      nodes.push(place(el('div', { className: cls, title: `${c.code} ${c.name}（${c.slotLabel}）` },
+      const fresh = takenBefore && !takenBefore.has(c.code);
+      const filled = fresh && previousPositions && previousPositions.get(c.code) > 0;
+      const cls = 'tt-block' + (c.code === culprit ? ' is-culprit' : '') + (filled ? ' is-filled' : fresh ? ' is-new' : '');
+      nodes.push(place(el('div', { className: cls, dataset: { code: c.code }, title: `${c.code} ${c.name}（${c.slotLabel}）` },
         el('b', { text: c.code }),
         el('span', { text: c.name })), run.day, run.from, run.len));
     }
@@ -858,12 +1086,18 @@ function renderSide() {
  * 沒選的話，挑「我正在候補」的課；再沒有就挑候補人數最多的課。
  */
 function queueCourse() {
-  return findCourse(ui.selectedCode)
+  return findCourse(ui.focusCode)
+    || findCourse(ui.selectedCode)
     || state.courses.find((c) => c.myPosition > 0)
     || [...state.courses].sort((a, b) => b.waiting - a.waiting)[0];
 }
 
 function renderInspector() {
+  // 這次操作新增的紀錄（最新在前），佇列動畫靠它分辨離開的人是遞補還是跳過
+  if (state.log.length !== fx.logSize) {
+    fx.freshLog = state.log.slice(0, Math.max(0, state.log.length - fx.logSize));
+    fx.logSize = state.log.length;
+  }
   // 最近一次資料結構操作（Java 端的 lastOp）
   const lastOp = $('last-op');
   lastOp.textContent = state.lastOp || '尚無操作';
@@ -871,9 +1105,15 @@ function renderInspector() {
 
   // QUEUE：front 在左、rear 在右；玩家自己的號碼牌用 violet
   const c = queueCourse();
+  const queueChanged = fxChanged('queue', c && [c.code, c.waitlist]);
+  const queueBefore = queueChanged ? captureItems('#queue-view .q-item') : null;
+  const sameQueue = fx.queueCode === (c && c.code);
+  fx.queueCode = c && c.code;
   $('queue-course').textContent = c ? `${c.code} ${c.name}` : '';
   const view = $('queue-view');
-  if (!c || c.waitlist.length === 0) {
+  if (!queueChanged) {
+    // 內容沒變就不重畫，正在播放的動畫才不會被打斷
+  } else if (!c || c.waitlist.length === 0) {
     view.replaceChildren(el('p', { className: 'queue-empty', text: c ? `${c.code} 的候補佇列是空的（isEmpty() = true）。` : '還沒有課程。' }));
   } else {
     const last = c.waitlist.length - 1;
@@ -881,6 +1121,7 @@ function renderInspector() {
       el('span', { className: 'q-end', text: 'FRONT →' }),
       ...c.waitlist.map((name, i) => el('div', {
         className: 'q-item' + (i === 0 ? ' is-front' : '') + (name === '你' ? ' is-me' : ''),
+        dataset: { key: name },
         title: i === 0 ? '下一個 poll() 的人' : '',
       },
         el('span', { className: 'q-num', text: pad2(i + 1) }),
@@ -889,20 +1130,31 @@ function renderInspector() {
       el('span', { className: 'q-end', text: '← REAR' }));
   }
 
+  if (queueChanged) animateQueue(c, queueBefore, sameQueue);
+
   // STACK：第 0 筆是頂端，下一次按「復原」會 pop 它
-  $('stack-size').textContent = `${state.undoSize}/10`;
+  $('stack-size').textContent = `${state.undoSize}/${state.dailyOps}`;
   const stack = $('stack-view');
-  stack.replaceChildren(...(state.undoTop.length
-    ? state.undoTop.map((item) => el('li', {}, el('span', { text: item })))
-    : [el('li', { className: 'stack-empty', text: '空堆疊：沒有可以復原的操作' })]));
+  const sizeBefore = fx.undoSize;
+  fx.undoSize = state.undoSize;
+  if (fxChanged('stack', [state.undoSize, state.undoTop])) {
+    const stackBefore = captureItems('#stack-view li:not(.stack-empty)');
+    stack.replaceChildren(...(state.undoTop.length
+      ? state.undoTop.map((item) => el('li', {}, el('span', { text: item })))
+      : [el('li', { className: 'stack-empty', text: '空堆疊：沒有可以復原的操作' })]));
+    animateStack(sizeBefore, state.undoSize, stackBefore);
+  }
 
   // SET：玩家已佔用的時段編碼（星期×100＋節次），附上中文對照
   $('set-size').textContent = `size ${state.occupied.length}`;
+  if (!fxChanged('set', state.occupied)) return;
+  const setBefore = fx.occupied;
+  fx.occupied = new Set(state.occupied);
   const sorted = [...state.occupied].sort((a, b) => a - b);
   $('set-view').replaceChildren(
     el('span', { className: 'set-brace', text: '{' }),
     ...(sorted.length
-      ? sorted.map((s) => el('span', { className: 'set-item' }, String(s), el('small', { text: slotLabel(s) })))
+      ? sorted.map((s) => el('span', { className: 'set-item' + (setBefore && !setBefore.has(s) ? ' is-new' : ''), dataset: { slot: s } }, String(s), el('small', { text: slotLabel(s) })))
       : [el('span', { className: 'empty', text: ' 空集合 ' })]),
     el('span', { className: 'set-brace', text: '}' }));
 }
@@ -932,7 +1184,7 @@ function detectFilled() {
 /** 右上角跳出通知，8 秒後自動消失，也可以手動關閉。 */
 function showToast(title, text) {
   // 通知放在訊息列下方，不蓋住上方列的「下一天」「規則」等按鈕；頁面捲下去、上方列看不到時才貼齊頂端
-  $('toasts').style.top = Math.max(16, $('message').getBoundingClientRect().bottom + 8) + 'px';
+  $('toasts').style.top = Math.max(16, document.querySelector('.topbar').getBoundingClientRect().bottom + 8, $('message').getBoundingClientRect().bottom + 8) + 'px';
   const toast = el('div', { className: 'toast', role: 'status' },
     el('span', { className: 'toast-icon', 'aria-hidden': 'true', text: '↗' }),
     el('div', {},
@@ -941,6 +1193,153 @@ function showToast(title, text) {
     el('button', { className: 'toast-close', type: 'button', 'aria-label': '關閉通知', text: '×', onClick: () => toast.remove() }));
   $('toasts').append(toast);
   setTimeout(() => toast.remove(), 8000);
+}
+
+// ------------------------------------------------------------
+// ⑦ 資料結構動畫
+// ------------------------------------------------------------
+//
+// 規則照舊全在 Java。這裡只比對「上一次」與「這一次」的狀態，把差異演出來：
+// 佇列 poll() 從 front 離開、其餘往前遞移；堆疊 push() 落下、pop() 彈出；集合交集閃紅。
+
+/** 動畫用的上一次畫面內容。 */
+const fx = { sig: {}, queueCode: null, undoSize: 0, occupied: null, taken: null, logSize: 0, freshLog: [] };
+
+/** 內容跟上次一樣就回傳 false，讓呼叫端略過重畫。 */
+function fxChanged(key, value) {
+  const sig = JSON.stringify(value ?? null);
+  if (fx.sig[key] === sig) return false;
+  fx.sig[key] = sig;
+  return true;
+}
+
+/** 記下元素現在的位置與複本，重畫之後才算得出「從哪裡移動到哪裡」。 */
+function captureItems(selector) {
+  return [...document.querySelectorAll(selector)].map((node) =>
+    ({ key: node.dataset.key, host: node.parentElement.className, first: !node.previousElementSibling, rect: node.getBoundingClientRect(), clone: node.cloneNode(true) }));
+}
+
+/** 把已經離開資料結構的元素放回原位當殘影，播完動畫就移除。 */
+function ghost(item, frames, options, stamp) {
+  const { rect, clone } = item;
+  Object.assign(clone.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', margin: 0, zIndex: 15, pointerEvents: 'none' });
+  clone.classList.add('fx-ghost');
+  clone.setAttribute('aria-hidden', 'true');
+  if (stamp) clone.append(el('span', { className: `fx-stamp is-${stamp.kind}`, text: stamp.text }));
+  // 複本外面包一層同名容器，才吃得到 .stack-view li 這類依父層決定的樣式
+  const host = el('div', { className: item.host, style: { position: 'static', minHeight: '0', padding: '0' } }, item.first ? null : el('i', { hidden: true }), clone);
+  document.body.append(host);
+  clone.animate(frames, { fill: 'both', ...options }).finished.finally(() => host.remove());
+}
+
+const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+/** 佇列：離開的人依序 poll() 出去並蓋章（遞補／跳過），留下的人往前遞移，新來的從 rear 進場。 */
+function animateQueue(c, before, sameQueue) {
+  if (REDUCED_MOTION || !c || !before) return;
+  const items = [...document.querySelectorAll('#queue-view .q-item')];
+  if (!sameQueue) {
+    items.forEach((node, i) => node.animate([{ opacity: 0, transform: 'translateX(16px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 240, delay: i * 40, easing: EASE, fill: 'backwards' }));
+    return;
+  }
+  const stay = new Set(c.waitlist);
+  const gone = before.filter((b) => !stay.has(b.key));
+  gone.forEach((item, i) => {
+    const line = fx.freshLog.find((l) => l.includes(item.key) && l.includes(c.code) && /遞補選上|自動移出/.test(l)) || '';
+    const stamp = line.includes('遞補選上') ? { kind: 'ok', text: '遞補' } : line.includes('自動移出') ? { kind: 'skip', text: '跳過' } : null;
+    ghost(item, [
+      { transform: 'none', opacity: 1, offset: 0 },
+      { transform: 'translateY(-10px)', opacity: 1, offset: 0.25 },
+      { transform: 'translateY(-10px)', opacity: 1, offset: 0.7 },
+      { transform: 'translate(-90px, -10px)', opacity: 0, offset: 1 },
+    ], { duration: 1000, delay: i * 320, easing: EASE }, stamp);
+  });
+  const wait = gone.length ? 700 + (gone.length - 1) * 320 : 0;
+  // 佇列清空時，「佇列是空的」等人都走完才出現
+  const empty = document.querySelector('#queue-view .queue-empty');
+  if (empty && gone.length) empty.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: wait + 300, fill: 'backwards' });
+  const old = new Map(before.map((b) => [b.key, b.rect]));
+  for (const node of items) {
+    const from = old.get(node.dataset.key);
+    const now = node.getBoundingClientRect();
+    node.animate(from
+      ? [{ transform: `translateX(${from.left - now.left}px)` }, { transform: 'none' }]
+      : [{ opacity: 0, transform: 'translateX(60px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 380, delay: wait, easing: EASE, fill: 'backwards' });
+  }
+}
+
+/** 堆疊：變多是 push()（從上面落下），少一筆是 pop()（往上彈出），一次清空是 clear()。 */
+function animateStack(sizeBefore, size, before) {
+  if (REDUCED_MOTION) return;
+  if (size > sizeBefore) {
+    document.querySelector('#stack-view li').animate(
+      [{ transform: 'translateY(-36px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: EASE });
+  } else {
+    const gone = size === 0 ? before : before.slice(0, sizeBefore - size);
+    gone.forEach((item, i) => ghost(item,
+      [{ transform: 'none', opacity: 1 }, { transform: 'translateY(-44px)', opacity: 0 }], { duration: 420, delay: i * 50, easing: EASE }));
+  }
+}
+
+/** 衝堂：把 retainAll() 算出的交集在集合面板與課表上同時閃紅。 */
+function flashIntersection(c) {
+  if (!c) return;
+  const hit = new Set(c.slots.filter((s) => state.occupied.includes(s)));
+  const nodes = [...document.querySelectorAll('.set-item')].filter((n) => hit.has(Number(n.dataset.slot)));
+  nodes.push(...document.querySelectorAll(`.tt-block[data-code="${c.conflictWith}"]`));
+  for (const n of nodes) {
+    n.classList.add('is-hit');
+    setTimeout(() => n.classList.remove('is-hit'), 1600);
+  }
+}
+
+/**
+ * 今天最值得看的佇列：我被遞補的課 > 正在看的課（有人離開才算）> 離開人數最多的課。
+ * 不挑的話，遞補多半發生在沒顯示的課上，玩家看不到。
+ */
+function dayFocus(before, after) {
+  const left = before.courses.map((c, i) => {
+    const now = new Set(after.courses[i].waitlist);
+    return { code: c.code, mine: c.myPosition > 0 && after.courses[i].taken, count: c.waitlist.filter((n) => !now.has(n)).length };
+  }).filter((x) => x.count > 0);
+  const best = left.find((x) => x.mine) || left.find((x) => x.code === ui.selectedCode)
+    || left.sort((a, b) => b.count - a.count)[0];
+  return best ? best.code : null;
+}
+
+/** 換日：整頁蓋上日期大字與當天統計，約 1 秒；點一下或按任意鍵可以跳過。 */
+async function dayTransition(msg) {
+  const [, adds = 0, waits = 0, drops = 0] = msg.match(/加選 (\d+) 次、排候補 (\d+) 次、退選 (\d+) 次/) || [];
+  const num = el('span', { className: 'day-num', text: pad2(state.day) });
+  const stat = (label, n) => el('span', {}, label, el('b', { text: n }));
+  const box = el('div', { className: 'day-cut', 'aria-hidden': 'true' },
+    el('div', { className: 'day-inner' },
+      el('p', { className: 'day-word' }, 'DAY ', num),
+      el('p', { className: 'day-stats' }, stat('加選', adds), stat('候補', waits), stat('退選', drops))));
+  document.body.append(box);
+  let skip;
+  const skipped = new Promise((resolve) => { skip = resolve; });
+  const pause = (ms) => Promise.race([sleep(ms), skipped]);
+  box.addEventListener('pointerdown', skip);
+  document.addEventListener('keydown', skip);
+  try {
+    const [json] = await Promise.all([system.getStateJson(), pause(400)]);
+    const next = JSON.parse(json);
+    num.textContent = next.finished ? 'END' : pad2(next.day);
+    num.classList.add('is-flip');
+    // 蓋板還在時，先把透視面板換成要演的那門課（仍是昨天的佇列），掀開後才從這裡開始動
+    ui.focusCode = dayFocus(state, next);
+    renderInspector();
+    await pause(560);
+    state = next;
+  } finally {
+    document.removeEventListener('keydown', skip);
+    box.classList.add('is-out');
+    setTimeout(() => box.remove(), 320);
+  }
+  render();           // 蓋板收起時才重畫，佇列與課表的動畫看得到
 }
 
 start();

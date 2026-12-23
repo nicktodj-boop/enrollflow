@@ -3,7 +3,7 @@
   EnrollFlow：資料結構選課候補模擬器（G9 期末作品）
 
   Maven 專案設定。NetBeans、IntelliJ、Eclipse、VS Code 都能直接「Open Project」開啟。
-  - 以 Java 8 編譯（maven.compiler.release = 8），與網頁版 build.sh 的 javac --release 8 一致。
+  - 以 Java 8 編譯（maven.compiler.release = 8），與網頁版 build.sh 的 javac（release 8）一致。
     release 參數需要 JDK 9 以上才能編譯，產出的 class 檔可在 Java 8 執行。
   - exec.mainClass 指定主程式，NetBeans 按 Run 會直接執行終端機版。
 -->
