@@ -282,9 +282,9 @@ button, input { font: inherit; color: inherit; }
   -webkit-user-select: none;
 }
 .cube-stage:active { cursor: grabbing; }
-.cube-orbit, .cube-swing, .cube-floor, .cube-block { transform-style: preserve-3d; }
-.cube-swing { animation: cube-swing 9s ease-in-out infinite alternate; }
-@keyframes cube-swing { from { transform: rotateZ(-9deg); } to { transform: rotateZ(9deg); } }
+.cube-sway, .cube-orbit, .cube-swing, .cube-floor, .cube-block { transform-style: preserve-3d; }
+.cube-sway { animation: cube-sway 5s ease-in-out infinite alternate; }
+@keyframes cube-sway { from { transform: rotateX(-6deg); } to { transform: rotateX(5deg); } }
 .cube-floor {
   position: relative;
   width: calc(5 * var(--cw));
@@ -299,7 +299,7 @@ button, input { font: inherit; color: inherit; }
 .cube-target, .cube-block { position: absolute; width: var(--cw); }
 .cube-target { border: var(--border-rule) dashed var(--violet); opacity: 0.45; }
 
-/* 每堂課三個面：頂面跟課表上的已選課同色，壓平後就是平面課表 */
+/* 每堂課有頂面和四個側面（底面看不到，不畫）：頂面跟課表上的已選課同色，壓平後就是平面課表 */
 .cube-block { transform: translateZ(520px); opacity: 0; cursor: pointer; }
 .cube-block.is-in { transform: translateZ(0); opacity: 1; transition: transform 460ms cubic-bezier(0.6, 0, 0.9, 0.5), opacity 120ms linear; }
 .cube-block > * { position: absolute; display: block; }
@@ -316,20 +316,26 @@ button, input { font: inherit; color: inherit; }
 }
 .cube-block.is-in .cube-top { animation: cube-land 1100ms steps(6) 440ms backwards; }
 @keyframes cube-land { 0%, 40% { background: var(--violet); color: var(--on-violet); } }
-.cube-block:hover .cube-top { background: var(--violet); color: var(--on-violet); }
-.cube-south { left: 0; top: 100%; width: 100%; height: var(--lift); transform-origin: 0 0; transform: rotateX(90deg); background: var(--violet); }
-.cube-west { left: 0; top: 0; width: var(--lift); height: 100%; transform-origin: 0 0; transform: rotateY(-90deg); background: color-mix(in srgb, var(--violet) 62%, #000); }
+.cube-block:hover .cube-top, .cube-block.is-lit .cube-top { background: var(--violet); color: var(--on-violet); }
+.cube-north, .cube-south { left: 0; width: 100%; height: var(--lift); transform-origin: 0 0; transform: rotateX(90deg); }
+.cube-east, .cube-west { top: 0; width: var(--lift); height: 100%; transform-origin: 0 0; transform: rotateY(-90deg); }
+.cube-south { top: 100%; background: var(--violet); }
+.cube-east { left: 100%; background: color-mix(in srgb, var(--violet) 80%, #000); }
+.cube-west { left: 0; background: color-mix(in srgb, var(--violet) 62%, #000); }
+.cube-north { top: 0; background: color-mix(in srgb, var(--violet) 50%, #000); }
 
+.cube-stage.is-flat { pointer-events: none; }   /* 滑鼠剛好停在某一塊上時，壓平後不要留著醒目色 */
 .cube-stage.is-flat .cube-top { transform: translateZ(1px); }
-.cube-stage.is-flat .cube-south, .cube-stage.is-flat .cube-west { opacity: 0; transition: opacity 260ms linear 420ms; }
+.cube-stage.is-flat .cube-block > i { opacity: 0; transition: opacity 260ms linear 420ms; }
 .cube-stage.is-flat .cube-target { opacity: 0; }
-.cube-stage.is-error .cube-south, .cube-stage.is-error .cube-west { background: var(--alert); }
-.cube-hint { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; text-align: center; font-size: 12px; color: var(--ink-muted); }
+.cube-stage.is-error .cube-block > i { background: var(--alert); }
+.cube-hint { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; text-align: center; font-size: 14px; font-weight: 700; }
+.cube-stage.is-touched .cube-hint { font-weight: 400; color: var(--ink-muted); }
 .cube-stage.is-flat .cube-hint { visibility: hidden; }
 
 @media (max-width: 980px) {
   .boot { grid-template-columns: minmax(0, 560px); justify-content: center; gap: var(--space-2); padding-block: var(--space-4) var(--space-8); }
-  .cube-stage { --ch: 25px; min-height: 300px; }
+  .cube-stage { --ch: min(25px, (100vw - 24px) / 16); min-height: 300px; }   /* 轉到對角線最寬時也不超出畫面 */
   .cube-top { font-size: 9px; padding: 1px 3px; }
   .cube-day { top: -20px; font-size: 11px; }
 }
