@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  EnrollFlow：資料結構選課候補模擬器（G9 期末作品）
+  EnrollFlow：資料結構選課候補模擬器（第 07 組期末作品）
 
   Maven 專案設定。NetBeans、IntelliJ、Eclipse、VS Code 都能直接「Open Project」開啟。
   - 以 Java 8 編譯（maven.compiler.release = 8），與網頁版 build.sh 的 javac（release 8）一致。
@@ -12,7 +12,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>g9</groupId>
+    <groupId>g07</groupId>
     <artifactId>enrollflow</artifactId>
     <version>0.1.0</version>
     <packaging>jar</packaging>
@@ -21,7 +21,7 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>8</maven.compiler.release>
-        <exec.mainClass>g9.enrollflow.Main</exec.mainClass>
+        <exec.mainClass>g07.enrollflow.Main</exec.mainClass>
     </properties>
 
     <dependencies>
