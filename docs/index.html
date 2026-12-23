@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Chakra+Petch:wght@600&family=JetBrains+Mono:wght@400;500;700&display=swap">
   <!-- 只取 Azeret Mono 的 0–9：JetBrains Mono 的 0 中間有點，數字改用這套沒點的 0 -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;700&text=0123456789&display=swap">
-  <link rel="stylesheet" href="style.css?v=98c71094">
+  <link rel="stylesheet" href="style.css?v=3217bc86">
   <!-- CheerpJ 3：在瀏覽器裡執行 Java（課程 W04 教材做法）。示範模式 (?demo) 不會用到它。 -->
   <script src="https://cjrtnc.leaningtech.com/3.0/cj3loader.js"></script>
 </head>
@@ -53,7 +53,7 @@
   </section>
 
   <div id="app" class="app" hidden>
-    <!-- ===== 上方列（設計檔 ①）：天數、學分、下一天、復原 ===== -->
+    <!-- ===== 上方列（設計檔 ①）：天數、學分、今天剩餘操作次數、下一天、復原 ===== -->
     <header class="topbar">
       <div class="brand">
         <span class="brand-name">ENROLLFLOW</span>
@@ -67,10 +67,16 @@
         <div id="day-ticks" class="ticks" aria-hidden="true"></div>
       </div>
 
-      <div class="meter" aria-label="已選學分">
+      <div class="meter meter-credits" aria-label="已選學分">
         <span class="meter-label">學分</span>
         <span class="meter-value"><span id="credits">0</span><small>/<span id="max-credits">16</span></small></span>
         <div id="credit-cells" class="cells" aria-hidden="true"></div>
+      </div>
+
+      <div class="meter" aria-label="今天剩餘操作次數">
+        <span class="meter-label">今日剩餘</span>
+        <span class="meter-value"><span id="ops-left">2</span><small>/<span id="daily-ops">2</span> 次</small></span>
+        <div id="ops-cells" class="cells cells-ops" aria-hidden="true"></div>
       </div>
 
       <div class="actions">
@@ -223,7 +229,7 @@
   </div>
 
   <!-- ===== 選課規則：每次進入系統先跳出一次，之後按上方「規則」或鍵盤 ? 隨時打開 =====
-       數字（天數、學分上下限、同學人數）開啟時由 app.js 依 Java 的狀態填入，規則改了這裡不必跟著改。 -->
+       數字（天數、每日操作次數、學分上下限、同學人數）開啟時由 app.js 依 Java 的狀態填入，規則改了這裡不必跟著改。 -->
   <div id="rules" class="rules" hidden>
     <section class="rules-card" role="dialog" aria-modal="true" aria-labelledby="rules-title">
       <div class="rules-head">
@@ -238,6 +244,7 @@
           <h3 class="rule-title"><span class="num">01</span>加退選期</h3>
           <ul>
             <li>共 <b data-rule="totalDays">10</b> 天，按「下一天」往前推進。</li>
+            <li>每天最多操作 <b data-rule="dailyOps">2</b> 次：加選、退選、排候補、取消候補，成功才算一次。沒用完的不會累積到隔天。</li>
             <li>你之外還有 <b data-rule="classmates">60</b> 位同學（大二、大三各半），他們每天也會上線加選、排候補、退選。</li>
           </ul>
         </section>
@@ -270,7 +277,7 @@
         <section class="rule">
           <h3 class="rule-title"><span class="num">05</span>復原（Stack）</h3>
           <ul>
-            <li>只能復原自己的操作，最多 10 步。</li>
+            <li>只能復原自己當天的操作，復原成功會還回一次操作次數。</li>
             <li>退選後名額已被候補補走，復原時會改成幫你排候補。</li>
             <li>取消候補後再復原，只能重新排到隊伍最後面，原本的順位拿不回來。</li>
             <li>按「下一天」後，前一天的操作就不能再復原。</li>
@@ -292,6 +299,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=57ea7daf"></script>
+  <script src="app.js?v=1e563373"></script>
 </body>
 </html>
