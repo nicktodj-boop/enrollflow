@@ -803,7 +803,7 @@ function renderTopbar() {
   $('btn-next').classList.toggle('is-cue', !state.finished && state.opsLeft === 0);
 
   if (!busy) {
-    $('btn-undo').disabled = state.undoSize === 0;   // 復原堆疊為空時停用（設計檔 ①）
+    $('btn-undo').disabled = state.undoSize === 0;   // 復原堆疊為空時停用
     $('btn-next').disabled = state.finished;
   }
 }
