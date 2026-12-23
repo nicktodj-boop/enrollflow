@@ -24,8 +24,6 @@ import java.util.Set;
  *   <li>Stack：玩家的復原紀錄 {@link #undoStack}</li>
  *   <li>List：課程清單、操作紀錄 {@link #log}</li>
  * </ul>
- *
- * <p>負責：B 選課規則。</p>
  */
 public class CourseSystem {
 

@@ -17,8 +17,6 @@ import java.util.List;
  *   <li>真實名額 50–110 人，本系統只有 61 位學生，照原樣不會額滿；
  *       依 {@link #seats(int)} 等比例縮成 5–8 人，熱門大班仍然比較大。</li>
  * </ul>
- *
- * <p>負責：D 模擬與文件。</p>
  */
 public final class CourseData {
 

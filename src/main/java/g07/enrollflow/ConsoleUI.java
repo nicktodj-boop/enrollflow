@@ -10,8 +10,6 @@ import java.util.Scanner;
  *
  * <p>只透過 {@link CourseSystem} 的 public 方法操作，與網頁版走同一套規則。
  * 輸入錯誤時提示並重新輸入，不讓例外中斷程式。</p>
- *
- * <p>負責：B 選課規則。</p>
  */
 public class ConsoleUI {
 
