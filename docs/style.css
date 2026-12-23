@@ -142,6 +142,10 @@ button, input { font: inherit; color: inherit; }
 .btn-ghost:not(:disabled):hover { background: var(--ink); color: var(--on-ink); }
 .btn-violet { background: var(--violet); border-color: var(--violet); color: var(--on-violet); }
 .btn-violet:not(:disabled):hover { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+/* 今天的操作次數用完：「下一天」換成 violet 並閃兩下 */
+.btn-ink.is-cue:not(:disabled):not(:hover) { background: var(--violet); border-color: var(--violet); color: var(--on-violet); animation: cue 480ms steps(1) 2; }
+.btn-ink.is-cue:not(:disabled):hover { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
+@keyframes cue { 0% { background: var(--ink); color: var(--on-ink); } 50% { background: var(--violet); color: var(--on-violet); } }
 .btn-text { border-color: transparent; padding: 0 var(--space-2); text-decoration: underline; text-underline-offset: 4px; }
 .btn-text:not(:disabled):hover { color: var(--violet-ink); }
 .btn-sm { min-height: 30px; padding: 0 var(--space-3); font-size: 12px; }
@@ -409,6 +413,7 @@ button, input { font: inherit; color: inherit; }
 /* 學分格：16 格，每格 1 學分 */
 .cells i { width: 7px; height: 14px; border: var(--border-hair) solid var(--ink-faint); }
 .cells i.is-on { background: var(--violet); border-color: var(--violet); }
+.cells-ops i { width: 18px; }
 .cells i.is-over { background: var(--alert); border-color: var(--alert); }
 
 .actions {
@@ -1044,6 +1049,13 @@ button, input { font: inherit; color: inherit; }
 .day-stats b { margin-left: var(--space-2); font-family: var(--font-num); font-size: 32px; font-weight: 600; }
 
 /* ===================== 響應式 ===================== */
+/* 一般筆電（1280、1366 寬）：收掉副標、縮小間距，上方列維持一行，不佔掉課程列表的高度 */
+@media (max-width: 1400px) {
+  .brand-sub { display: none; }
+  .meter { padding-inline: var(--space-4); }
+  .actions { padding-left: var(--space-4); }
+}
+
 @media (max-width: 1180px) {
   .grid { grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); }
   .panel-side {
@@ -1062,7 +1074,8 @@ button, input { font: inherit; color: inherit; }
 @media (max-width: 760px) {
   .brand { flex-basis: 100%; padding-right: 0; }
   .meter { padding-inline: 0 var(--space-6); border-left: 0; }
-  .actions { flex-basis: 100%; padding-left: 0; border-left: 0; border-top: var(--border-hair) solid var(--line); }
+  .meter-credits { order: 1; }     /* 天數和今日剩餘排同一行，學分格較寬，自己一行 */
+  .actions { order: 2; flex-basis: 100%; padding-left: 0; border-left: 0; border-top: var(--border-hair) solid var(--line); }
   .actions .btn-ink { margin-left: auto; }
   .grid { grid-template-columns: minmax(0, 1fr); }
   .panel { padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)); }

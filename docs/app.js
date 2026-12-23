@@ -448,6 +448,7 @@ function openRules(returnTo) {
       classmates: state.studentCount - 1,   // 扣掉玩家自己
       minCredits: state.minCredits,
       maxCredits: state.maxCredits,
+      dailyOps: state.dailyOps,
     };
     for (const b of document.querySelectorAll('#rules [data-rule]')) {
       if (values[b.dataset.rule] !== undefined) b.textContent = values[b.dataset.rule];
@@ -664,7 +665,7 @@ function render() {
   detectFilled();
 }
 
-/** ① 上方列：天數刻度、學分格、按鈕可否使用。 */
+/** ① 上方列：天數刻度、學分格、今天剩餘操作次數、按鈕可否使用。 */
 function renderTopbar() {
   const shownDay = Math.min(state.day, state.totalDays);
   $('day').textContent = pad2(shownDay);
@@ -679,6 +680,13 @@ function renderTopbar() {
   // 學分格：每格 1 學分
   $('credit-cells').replaceChildren(...Array.from({ length: state.maxCredits }, (_, i) =>
     el('i', { className: i < state.credits ? 'is-on' : '' })));
+
+  // 操作次數格：實心 = 還能用。用完時「下一天」變成 violet，提示接下來該按哪裡
+  $('ops-left').textContent = state.opsLeft;
+  $('daily-ops').textContent = state.dailyOps;
+  $('ops-cells').replaceChildren(...Array.from({ length: state.dailyOps }, (_, i) =>
+    el('i', { className: i < state.opsLeft ? 'is-on' : '' })));
+  $('btn-next').classList.toggle('is-cue', !state.finished && state.opsLeft === 0);
 
   if (!busy) {
     $('btn-undo').disabled = state.undoSize === 0;   // 復原堆疊為空時停用（設計檔 ①）
@@ -806,10 +814,14 @@ function courseRow(c) {
 
 /** 選取課程後顯示的操作按鈕；依狀態只給有意義的選項，最後的判斷仍交給 Java。 */
 function courseActions(c, status) {
+  // 今天的次數用完（或加退選已結束）就停用按鈕，並說明原因；規則本身仍由 Java 把關
+  const locked = state.finished ? '加退選已結束，不能再操作。'
+    : state.opsLeft === 0 ? `今天的 ${state.dailyOps} 次操作已經用完，按「下一天」再繼續。` : '';
   const btn = (label, cls, name, fn) => el('button', {
     className: `btn btn-sm ${cls}`,
     type: 'button',
     text: label,
+    disabled: locked !== '',
     onClick: () => callJava(name, fn, c.code),
   });
 
@@ -835,7 +847,7 @@ function courseActions(c, status) {
   }
 
   return el('div', { className: 'course-actions' },
-    el('p', { className: 'course-hint' + (status.kind === 'conflict' || status.kind === 'same' ? ' is-alert' : ''), text: hint }),
+    el('p', { className: 'course-hint' + (!locked && (status.kind === 'conflict' || status.kind === 'same') ? ' is-alert' : ''), text: locked || hint }),
     ...buttons);
 }
 
@@ -1007,7 +1019,7 @@ function renderInspector() {
   if (queueChanged) animateQueue(c, queueBefore, sameQueue);
 
   // STACK：第 0 筆是頂端，下一次按「復原」會 pop 它
-  $('stack-size').textContent = `${state.undoSize}/10`;
+  $('stack-size').textContent = `${state.undoSize}/${state.dailyOps}`;
   const stack = $('stack-view');
   const sizeBefore = fx.undoSize;
   fx.undoSize = state.undoSize;
