@@ -260,6 +260,76 @@ button, input { font: inherit; color: inherit; }
 @keyframes wipe-up { from { clip-path: inset(0 0 0 0); } to { clip-path: inset(0 0 100% 0); } }
 @keyframes fade-out { to { opacity: 0; } }
 
+/* 立體課表：左邊是場景、右邊是開機紀錄；窄螢幕改成上下排 */
+.boot { grid-template-columns: minmax(0, 1.15fr) minmax(0, 560px); gap: var(--space-8); padding-inline: max(var(--space-8), (100% - 1360px) / 2); overflow: clip; }
+.cube-stage {
+  --ch: clamp(24px, min(6.6vh, (100vw - 656px) / 12.7), 58px);   /* 一節的高；跟著視窗縮放，寬高都放得下 */
+  --cw: calc(var(--ch) * 1.7);      /* 一天的寬 */
+  --lift: calc(var(--ch) * 0.8);    /* 方塊厚度 */
+  position: relative;
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  min-height: 480px;
+  perspective: 1500px;
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cube-stage:active { cursor: grabbing; }
+.cube-orbit, .cube-swing, .cube-floor, .cube-block { transform-style: preserve-3d; }
+.cube-swing { animation: cube-swing 9s ease-in-out infinite alternate; }
+@keyframes cube-swing { from { transform: rotateZ(-9deg); } to { transform: rotateZ(9deg); } }
+.cube-floor {
+  position: relative;
+  width: calc(5 * var(--cw));
+  height: calc(10 * var(--ch));
+  background:
+    linear-gradient(var(--line) 1px, transparent 1px) 0 0 / var(--cw) var(--ch),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / var(--cw) var(--ch),
+    var(--surface-100);
+  outline: var(--border-rule) solid var(--ink);
+}
+.cube-day { position: absolute; top: -30px; width: var(--cw); text-align: center; font-size: 14px; font-weight: 700; }
+.cube-target, .cube-block { position: absolute; width: var(--cw); }
+.cube-target { border: var(--border-rule) dashed var(--violet); opacity: 0.45; }
+
+/* 每堂課三個面：頂面跟課表上的已選課同色，壓平後就是平面課表 */
+.cube-block { transform: translateZ(520px); opacity: 0; cursor: pointer; }
+.cube-block.is-in { transform: translateZ(0); opacity: 1; transition: transform 460ms cubic-bezier(0.6, 0, 0.9, 0.5), opacity 120ms linear; }
+.cube-block > * { position: absolute; display: block; }
+.cube-top {
+  inset: 0;
+  padding: var(--space-1) var(--space-2);
+  border: var(--border-hair) solid var(--surface-100);   /* 相鄰的課壓平後仍分得開 */
+  background: var(--ink);
+  color: var(--on-ink);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  transform: translateZ(var(--lift));
+  transition: transform 500ms var(--ease-out) 300ms;
+}
+.cube-block.is-in .cube-top { animation: cube-land 1100ms steps(6) 440ms backwards; }
+@keyframes cube-land { 0%, 40% { background: var(--violet); color: var(--on-violet); } }
+.cube-block:hover .cube-top { background: var(--violet); color: var(--on-violet); }
+.cube-south { left: 0; top: 100%; width: 100%; height: var(--lift); transform-origin: 0 0; transform: rotateX(90deg); background: var(--violet); }
+.cube-west { left: 0; top: 0; width: var(--lift); height: 100%; transform-origin: 0 0; transform: rotateY(-90deg); background: color-mix(in srgb, var(--violet) 62%, #000); }
+
+.cube-stage.is-flat .cube-top { transform: translateZ(1px); }
+.cube-stage.is-flat .cube-south, .cube-stage.is-flat .cube-west { opacity: 0; transition: opacity 260ms linear 420ms; }
+.cube-stage.is-flat .cube-target { opacity: 0; }
+.cube-stage.is-error .cube-south, .cube-stage.is-error .cube-west { background: var(--alert); }
+.cube-hint { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; text-align: center; font-size: 12px; color: var(--ink-muted); }
+.cube-stage.is-flat .cube-hint { visibility: hidden; }
+
+@media (max-width: 980px) {
+  .boot { grid-template-columns: minmax(0, 560px); justify-content: center; gap: var(--space-2); padding-block: var(--space-4) var(--space-8); }
+  .cube-stage { --ch: 25px; min-height: 300px; }
+  .cube-top { font-size: 9px; padding: 1px 3px; }
+  .cube-day { top: -20px; font-size: 11px; }
+}
+
 /* 進場：主畫面各區塊依序浮現 */
 .app.is-enter > * { animation: rise 520ms var(--ease-out) both; }
 .app.is-enter > .topbar { animation-delay: 0ms; }

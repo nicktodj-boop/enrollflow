@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Chakra+Petch:wght@600&family=JetBrains+Mono:wght@400;500;700&display=swap">
   <!-- 只取 Azeret Mono 的 0–9：JetBrains Mono 的 0 中間有點，數字改用這套沒點的 0 -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;700&text=0123456789&display=swap">
-  <link rel="stylesheet" href="style.css?v=bd9ad020">
+  <link rel="stylesheet" href="style.css?v=98c71094">
   <!-- CheerpJ 3：在瀏覽器裡執行 Java（課程 W04 教材做法）。示範模式 (?demo) 不會用到它。 -->
   <script src="https://cjrtnc.leaningtech.com/3.0/cj3loader.js"></script>
 </head>
@@ -21,6 +21,13 @@
        逐步打出三行開機紀錄 → 進度格往前推、百分比跳動、計時器走 → 全部 OK 後出現 READY
        → 卡片往上收起 → 主畫面各區塊依序浮現。等待期間下方輪播資料結構小知識。 -->
   <section id="loading" class="boot">
+    <!-- 立體課表：載入進度每往前一段，就有一堂課落進課表；可以拖曳旋轉、點方塊讓它跳起來（app.js 的 cube* 函式） -->
+    <div class="cube-stage" id="cube-stage" aria-hidden="true">
+      <div class="cube-orbit" id="cube-orbit"><div class="cube-swing" id="cube-swing">
+        <div class="cube-floor" id="cube-floor"></div>
+      </div></div>
+      <p class="cube-hint">拖曳可以旋轉，點方塊試試看</p>
+    </div>
     <div class="boot-inner" id="boot-card">
       <div class="boot-head">
         <p class="micro">DATA STRUCTURES FINAL</p>
@@ -285,6 +292,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=798b3275"></script>
+  <script src="app.js?v=57ea7daf"></script>
 </body>
 </html>
