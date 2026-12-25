@@ -61,11 +61,24 @@ java -cp out g07.enrollflow.Main
 
 本機執行需要 JDK 9 以上版本和 Python 3.7 以上版本。瀏覽器需要連網載入 CheerpJ，才能執行 Java 寫的選課規則與資料結構。
 
+在專案根目錄開啟終端機，依作業系統執行下列指令。
+
+**macOS 或 Linux**
+
 ```bash
 ./run.sh
 ```
 
-`run.sh` 會先執行 `build.sh`，把 Java 以 Java 8 bytecode 編到 `docs/`，再用 `server.py` 開本機伺服器，瀏覽器打開 <http://localhost:8001/>。Windows 用 `build.bat` 編譯後執行 `python server.py 8001`。
+`run.sh` 會先執行 `build.sh`，將 Java 原始碼編譯成 Java 8 的 `.class` 檔放入 `docs/`，再啟動本機伺服器。
+
+**Windows（命令提示字元）**
+
+```bat
+build.bat
+python server.py 8001
+```
+
+伺服器啟動後，保持終端機開啟，手動用瀏覽器開啟 <http://localhost:8001/>。結束時回到終端機按 `Ctrl+C` 停止伺服器。
 
 ## 執行測試
 
