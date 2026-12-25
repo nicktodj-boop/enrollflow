@@ -383,7 +383,7 @@ class CourseSystemTest {
     // ===================== 時間與查詢 =====================
 
     @Test
-    @DisplayName("第 10 天之後結束，不能再操作")
+    @DisplayName("最後一天之後結束，不能再操作")
     void finishedBlocksActions() {
         for (int i = 0; i < CourseSystem.TOTAL_DAYS; i++) {
             assertTrue(ok(cs.nextDay()));

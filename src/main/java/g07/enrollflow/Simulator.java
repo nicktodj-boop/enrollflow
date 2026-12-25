@@ -13,15 +13,15 @@ import java.util.Set;
 /**
  * 模擬同學的行動。每按一次「下一天」由 {@link CourseSystem#nextDay()} 呼叫。
  *
- * <p>規則：每位模擬同學有 30% 機率行動，
+ * <p>規則：每位模擬同學有 60% 機率行動，
  * 志願清單裡還有沒選上的課就嘗試加選（額滿則排候補）；另有 10% 機率隨機退掉一門課。</p>
  *
  * <p>亂數使用固定種子時，每次結果相同，方便測試與錄影。</p>
  */
 public class Simulator {
 
-    /** 每天行動的機率。 */
-    static final double ACT_CHANCE = 0.30;
+    /** 每天行動的機率。加退選只有 5 天，0.6 讓每人整局平均上線 3 次，候補才來得及排起來、輪到遞補。 */
+    static final double ACT_CHANCE = 0.60;
 
     /** 每天隨機退選一門課的機率。 */
     static final double DROP_CHANCE = 0.10;

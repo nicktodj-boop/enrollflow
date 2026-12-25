@@ -11,23 +11,21 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Chakra+Petch:wght@600&family=JetBrains+Mono:wght@400;500;700&display=swap">
   <!-- 只取 Azeret Mono 的 0–9：JetBrains Mono 的 0 中間有點，數字改用這套沒點的 0 -->
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Azeret+Mono:wght@400;500;700&text=0123456789&display=swap">
-  <link rel="stylesheet" href="style.css?v=617899ae">
+  <link rel="stylesheet" href="style.css?v=ae7b3222">
   <!-- CheerpJ 3：在瀏覽器裡執行 Java（課程 W04 教材做法）。示範模式 (?demo) 不會用到它。 -->
   <script src="https://cjrtnc.leaningtech.com/3.0/cj3loader.js"></script>
 </head>
 <body>
   <!-- ===== 載入畫面：第一次開啟要下載 Java runtime，約 10–30 秒 =====
-       動畫流程（app.js 的 boot* 函式控制）：
-       逐步打出三行開機紀錄 → 進度格往前推、百分比跳動、計時器走 → 全部 OK 後出現 READY
-       → 卡片往上收起 → 主畫面各區塊依序浮現。等待期間下方輪播資料結構小知識。 -->
+       動畫流程（app.js 的 boot* 與 scene* 函式控制）：
+       逐步打出三行開機紀錄 → 進度格往前推、機房的機器一台台通電 → 全部 OK 後出現 READY
+       → 卡片收起、鏡頭降落到主畫面的週課表 → 主畫面其他區塊浮現。 -->
   <section id="loading" class="boot">
-    <!-- 立體課表：載入進度每往前一段，就有一堂課落進課表。沒人操作時會自己旋轉、方塊輪流跳；
-         可以拖曳旋轉、點方塊（app.js 的 cube* 函式）。sway = 俯角起伏、orbit = 玩家視角、swing = 自動旋轉 -->
-    <div class="cube-stage" id="cube-stage" aria-hidden="true">
-      <div class="cube-sway" id="cube-sway"><div class="cube-orbit" id="cube-orbit"><div class="cube-swing" id="cube-swing">
-        <div class="cube-floor" id="cube-floor"></div>
-      </div></div></div>
-      <p class="cube-hint">拖曳旋轉，點方塊試試看<span class="cursor">_</span></p>
+    <!-- 資料結構機房：選課單依序經過 MAP、SET、QUEUE、STACK、LIST 五台機器。
+         由 boot-scene.js 在背景執行緒畫，檔名後面的 ?v= 由 build.sh 更新 -->
+    <canvas id="boot-canvas" class="boot-canvas" data-src="boot-scene.js?v=390d764e" aria-hidden="true"></canvas>
+    <div class="boot-stage" id="boot-stage" aria-hidden="true">
+      <p class="boot-hint" id="boot-hint">點一下再丟一門課進去，拖曳可以轉動機房</p>
     </div>
     <div class="boot-inner" id="boot-card">
       <div class="boot-head">
@@ -64,7 +62,7 @@
 
       <div class="meter" aria-label="加退選天數">
         <span class="meter-label">DAY</span>
-        <span class="meter-value"><span id="day">01</span><small>/<span id="total-days">10</span></small></span>
+        <span class="meter-value"><span id="day">01</span><small>/<span id="total-days">05</span></small></span>
         <div id="day-ticks" class="ticks" aria-hidden="true"></div>
       </div>
 
@@ -249,7 +247,7 @@
         <section class="rule">
           <h3 class="rule-title"><span class="num">01</span>加退選期</h3>
           <ul>
-            <li>共 <b data-rule="totalDays">10</b> 天，按「下一天」往前推進。</li>
+            <li>共 <b data-rule="totalDays">5</b> 天，按「下一天」往前推進。</li>
             <li>每天最多操作 <b data-rule="dailyOps">2</b> 次：加選、退選、排候補、取消候補，成功才算一次。沒用完的不會累積到隔天。</li>
             <li>你之外還有 <b data-rule="classmates">60</b> 位同學（大二、大三各半），他們每天也會上線加選、排候補、退選。</li>
           </ul>
@@ -259,7 +257,7 @@
           <ul>
             <li>每人學分要在 <b data-rule="minCredits">10</b> 到 <b data-rule="maxCredits">16</b> 之間。</li>
             <li>加選後超過 <b data-rule="maxCredits">16</b> 學分會被擋下。</li>
-            <li class="rule-alert">第 <b data-rule="totalDays">10</b> 天結束時低於 <b data-rule="minCredits">10</b> 學分就失敗，系統會要求你申請休學。</li>
+            <li class="rule-alert">第 <b data-rule="totalDays">5</b> 天結束時低於 <b data-rule="minCredits">10</b> 學分就失敗，系統會要求你申請休學。</li>
           </ul>
         </section>
         <section class="rule">
@@ -305,6 +303,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=bf66bd04"></script>
+  <script src="app.js?v=b2310aba"></script>
 </body>
 </html>
