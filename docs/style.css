@@ -853,10 +853,9 @@ button, input { font: inherit; color: inherit; }
 .inspector-summary {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
   gap: var(--space-2) var(--space-6);
-  padding-block: var(--space-4);
+  padding-block: var(--space-3);
   padding-left: var(--gutter-left);
   padding-right: var(--gutter-right);
   cursor: pointer;
@@ -865,9 +864,25 @@ button, input { font: inherit; color: inherit; }
 }
 .inspector-summary::-webkit-details-marker { display: none; }
 .inspector-summary .section-label { margin: 0; }
-.inspector-summary .section-label::after { content: "[–]"; margin-left: var(--space-2); color: var(--ink-muted); font-weight: 400; }
-.inspector:not([open]) .inspector-summary .section-label::after { content: "[+]"; }
-.last-op { font-size: 11px; letter-spacing: 0.08em; color: var(--ink-muted); }
+/* 收合開關：滑到標題列任何地方，按鈕都會反白，表示整條都能點 */
+.inspector-summary:hover .inspector-toggle { background: var(--ink); color: var(--on-ink); }
+.inspector-summary:active .inspector-toggle { transform: translateY(1px); }
+.inspector[open] .when-closed, .inspector:not([open]) .when-open { display: none; }
+/* 箭頭指向面板會移動的方向：小螢幕的面板在頁面裡往下展開，桌機版貼在底部所以相反（見下方 1181px） */
+.inspector-arrow::before { content: "↓"; }
+.inspector[open] .inspector-arrow::before { content: "↑"; }
+.inspector:not([open]) .inspector-summary { border-bottom: 0; }
+/* 開合用滑的，看得出面板收到哪裡；不支援 ::details-content 的瀏覽器會直接切換 */
+@media (prefers-reduced-motion: no-preference) {
+  .inspector { interpolate-size: allow-keywords; }
+  .inspector::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition: block-size 200ms var(--ease-out), content-visibility 200ms allow-discrete;
+  }
+  .inspector[open]::details-content { block-size: auto; }
+}
+.last-op { margin-left: auto; font-size: 11px; letter-spacing: 0.08em; color: var(--ink-muted); }
 .last-op code {
   margin-left: var(--space-2);
   padding: 2px var(--space-2);
@@ -1013,7 +1028,9 @@ button, input { font: inherit; color: inherit; }
   .topbar { position: sticky; top: 0; z-index: 10; }
   /* 透視面板貼在視窗底部：一般筆電不用往下捲，操作時就看得到資料結構在動；嫌擋可以收合 */
   .inspector { position: sticky; bottom: 0; z-index: 9; border-top: var(--border-rule) solid var(--ink); }
-  .inspector-summary { padding-block: var(--space-2); }
+  .inspector-summary { padding-block: var(--space-1); }
+  .inspector-arrow::before { content: "↑"; }
+  .inspector[open] .inspector-arrow::before { content: "↓"; }
   .inspect { padding-block: var(--space-3) var(--space-3); }
   .inspect-title { margin-bottom: var(--space-2); }
   .inspect-note { display: none; }
@@ -1087,6 +1104,8 @@ button, input { font: inherit; color: inherit; }
   .panel { padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)); }
   .panel + .panel { border-left: 0; border-top: var(--border-hair) solid var(--line); }
   .panel-side { flex-direction: column; }
+  .inspector-toggle { margin-left: auto; }            /* 開關跟標題同一行，LAST OP 自己一行 */
+  .last-op { order: 1; flex-basis: 100%; margin-left: 0; }
   .inspector-grid { grid-template-columns: minmax(0, 1fr); }
   .inspect { padding-inline: max(var(--space-4), env(safe-area-inset-left, 0px)); }
   .inspect + .inspect { border-left: 0; border-top: var(--border-hair) solid var(--line); }
