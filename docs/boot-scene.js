@@ -287,14 +287,15 @@ function toss(p) {
   });
 }
 
-/** 佇列閘門：隊伍夠長才放行，讓人看得到「有人在排」。 */
+/** 佇列閘門：STACK 通電後開始放行；隊伍短的時候放慢一點，讓人看得到「有人在排」。 */
 function pollQueue() {
-  if (!isOn(QUEUE) || !isOn(LIST) || undoing) return;
+  if (!isOn(QUEUE) || !isOn(STACK) || undoing) return;
   const line = belt.filter((p) => p.next === QUEUE && p.s > LANE_START);
   const front = line[0];
   if (!front || front.s < MACHINES[QUEUE].at - 0.001 || front.round !== listRound) return;
   const wait = now - lastPoll;
-  if (wait > 3.6 || (line.length >= 3 && wait > 1.5) || (line.length >= 4 && wait > 1)) {
+  const pause = plates.length < 2 ? 1.2 : 3.6;           // 堆疊剛開始時放快一點，鏡頭還在才看得到一塊疊一塊
+  if (wait > pause || (line.length >= 3 && wait > 1.5) || (line.length >= 4 && wait > 1)) {
     lastPoll = now;
     front.next = STACK;
     say('poll()', 9.5, 3.1, 3.6);

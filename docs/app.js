@@ -104,6 +104,18 @@ const slotLabel = (slot) => WEEKDAYS[dayOf(slot)] + periodOf(slot);
 /** 年級與必選修的顯示文字，例如「大二必修」。 */
 const gradeLabel = (c) => (c.grade === 2 ? '大二' : c.grade === 3 ? '大三' : '') + (c.required ? '必修' : '選修');
 
+/**
+ * 把錯誤轉成可以顯示的文字。
+ * CheerpJ 丟出的 Java 例外不能轉成字串，硬轉會再出一次錯，畫面上就看不到任何說明。
+ */
+function errorText(err) {
+  try {
+    return String(err);
+  } catch (e) {
+    return 'Java 執行錯誤，細節在瀏覽器主控台';
+  }
+}
+
 /** 依課號找課程物件。 */
 const findCourse = (code) => (state ? state.courses.find((c) => c.code === code) : null);
 
@@ -179,8 +191,12 @@ const BOOT_TIPS = [
   ['LIST', '課程清單、個人課表與操作紀錄，皆以清單依序存放。'],
 ];
 
-/** 進度到多少（%）時，機房的第幾台機器通電。第二步等最久，所以排三台。 */
-const BOOT_POWER = [0, 14, 27, 45, 62];
+/**
+ * 進度到多少（%）時，機房的第幾台機器通電，鏡頭也同時轉過去。第二步等最久，所以排三台。
+ * 間隔配合第一個方塊走到各台的時間：太早通電，鏡頭會拍到空的機器；
+ * STACK 到 LIST 不能超過 TIP_TIME，否則鏡頭會先轉回 MAP。
+ */
+const BOOT_POWER = [0, 14, 38, 57, 72];
 
 /** 每則小知識停留的時間（毫秒）。 */
 const TIP_TIME = 4200;
@@ -573,7 +589,7 @@ function bootFail(err) {
   if (step) step.classList.replace('is-active', 'is-failed');   // 停止閃爍，標出是哪一步失敗
   const msg = $('loading-msg');
   msg.classList.add('is-error');
-  msg.textContent = '載入失敗：' + err + '。請確認是用 server.py 或 GitHub Pages 開啟，而不是直接雙擊 HTML 檔。';
+  msg.textContent = '載入失敗：' + errorText(err) + '。請確認是用 server.py 或 GitHub Pages 開啟，而不是直接雙擊 HTML 檔。';
 }
 
 /** 綁定只需要綁一次的事件（上方列按鈕、篩選、鍵盤快捷鍵）。 */
@@ -690,7 +706,7 @@ async function callJava(name, action, code) {
     else await refresh();
     if (!result.ok && state.lastOp === 'retainAll()') flashIntersection(findCourse(code));
   } catch (err) {
-    showMessage('程式錯誤：' + err, false);
+    showMessage('程式錯誤：' + errorText(err), false);
     console.error(err);
   } finally {
     busy = false;
