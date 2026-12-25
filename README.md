@@ -19,7 +19,7 @@
 
 ## 用到的資料結構
 
-畫面下方的「資料結構透視面板」會即時顯示佇列、堆疊和集合的內容。
+畫面下方的「資料結構透視面板」會即時顯示佇列、堆疊和集合的內容。點一下標題列就能收合面板，再點一次即可展開。
 
 | 結構 | 實作 | 用在哪裡 | 主要操作 |
 |---|---|---|---|
@@ -59,13 +59,23 @@ java -cp out g07.enrollflow.Main
 
 ### 3. 在本機跑網頁版
 
-網頁版的畫面是 HTML／JavaScript，選課規則與資料結構全部在 Java，經由 CheerpJ 在瀏覽器裡執行。
+本機執行需要 JDK 9 以上版本和 Python 3.7 以上版本。瀏覽器需要連網載入 CheerpJ，才能執行 Java 寫的選課規則與資料結構。
 
 ```bash
 ./run.sh
 ```
 
 `run.sh` 會先執行 `build.sh`，把 Java 以 Java 8 bytecode 編到 `docs/`，再用 `server.py` 開本機伺服器，瀏覽器打開 <http://localhost:8001/>。Windows 用 `build.bat` 編譯後執行 `python server.py 8001`。
+
+## 執行測試
+
+安裝 JDK 9 以上版本和 Maven 後，在專案根目錄執行：
+
+```bash
+mvn test
+```
+
+`CourseSystemTest` 檢查選課、候補與復原規則。`SimulationInvariantTest` 檢查模擬過程中各項限制是否一直成立。
 
 ## 參考
 
