@@ -13,7 +13,7 @@ echo "編譯完成：docs/g07/enrollflow/"
 # index.html 引用時加上「檔案內容的雜湊」，例如 app.js?v=1a2b3c4d；內容變了網址就變，瀏覽器會重新下載。
 # 先去掉 \r 再算，Windows（CRLF）與 Mac（LF）算出來一樣，build.bat 用同樣做法。
 hash8() { tr -d '\r' < "$1" | { shasum 2>/dev/null || sha1sum; } | cut -c1-8; }
-for f in style.css app.js; do
+for f in style.css app.js boot-scene.js; do
     h=$(hash8 "docs/$f")
     re=$(printf '%s' "$f" | sed 's/\./\\./g')
     sed -i.bak -E "s#\"$re(\?v=[0-9a-f]+)?\"#\"$f?v=$h\"#" docs/index.html

@@ -167,14 +167,23 @@ const BOOT_CREEP = DEMO ? 0.08 : 0.015;
 /** 進度條格數，與 style.css 的 repeat(40, …) 相同。 */
 const BOOT_CELLS = 40;
 
-/** 等待時輪播的資料結構小知識，順便說明本作每個結構用在哪裡。 */
+/**
+ * 等待時輪播的資料結構小知識，順便說明本作每個結構用在哪裡。
+ * 順序和 boot-scene.js 的五台機器相同：輪到哪一則，機房的鏡頭就轉去拍哪一台。
+ */
 const BOOT_TIPS = [
+  ['MAP', '課號查課是字典查詢：以課號 key 快速對應課程 value。'],
+  ['SET', '衝堂檢查靠集合交集：時段 retainAll() 不為空即衝堂。'],
   ['QUEUE', '候補名單採佇列機制：先排先補，退選就從隊首 poll()。'],
   ['STACK', '復原功能採堆疊機制：最新操作最先透過 pop() 撤銷。'],
-  ['SET', '衝堂檢查靠集合交集：時段 retainAll() 不為空即衝堂。'],
-  ['MAP', '課號查課是字典查詢：以課號 key 快速對應課程 value。'],
   ['LIST', '課程清單、個人課表與操作紀錄，皆以清單依序存放。'],
 ];
+
+/** 進度到多少（%）時，機房的第幾台機器通電。第二步等最久，所以排三台。 */
+const BOOT_POWER = [0, 14, 27, 45, 62];
+
+/** 每則小知識停留的時間（毫秒）。 */
+const TIP_TIME = 4200;
 
 /** 使用者設定「減少動態效果」時，跳過所有等待與動畫。 */
 const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -186,6 +195,7 @@ const boot = {
   startedAt: 0,     // 開始載入的時間，給計時器用
   stepStartedAt: 0, // 目前步驟開始的時間，給每行右側的耗時用
   tipIndex: 0,
+  powered: 0,       // 機房已經有幾台機器通電
   timer: null,      // 進度條計時器
   tipTimer: null,   // 小知識輪播計時器
   typing: false,    // 標題打字循環是否進行中
@@ -197,14 +207,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /** 秒數格式化成 1 位小數，例如 1234ms → "1.2s"。 */
 const seconds = (ms) => (ms / 1000).toFixed(1) + 's';
 
-/** 開始載入動畫：建立進度格、啟動計時器、小知識輪播與標題打字循環。 */
+/** 開始載入動畫：建立進度格、啟動機房動畫、計時器、小知識輪播與標題打字循環。 */
 function bootStart() {
   $('boot-bar').replaceChildren(...Array.from({ length: BOOT_CELLS }, () => el('i')));
-  cubeBuild();
+  sceneStart();
   boot.startedAt = boot.stepStartedAt = performance.now();
   boot.timer = setInterval(bootTick, 80);
-  showTip();
-  boot.tipTimer = setInterval(showTip, 3600);
+  bootTick();
   if (!REDUCED_MOTION) typeTitleLoop();
 }
 
@@ -263,7 +272,13 @@ function bootTick() {
     cell.className = i < on ? 'is-on' : (i === on && boot.progress < 100 ? 'is-head' : '');
   });
 
-  cubeProgress(boot.progress);
+  // 進度到了就讓下一台機器通電，同時換成介紹它的小知識
+  sceneSend('progress', { value: boot.progress });
+  while (boot.powered < BOOT_POWER.length && boot.progress >= BOOT_POWER[boot.powered]) {
+    sceneSend('power', { machine: boot.powered });
+    showTip(boot.powered);
+    boot.powered += 1;
+  }
 
   const pct = Math.floor(boot.progress);
   $('boot-pct').firstChild.textContent = String(pct).padStart(3, '0');
@@ -276,15 +291,32 @@ function bootTick() {
   $('boot-clock').textContent = `T+${mm}:${ss}`;
 }
 
-/** 換下一則小知識，重播打字動畫。 */
-function showTip() {
-  const [tag, text] = BOOT_TIPS[boot.tipIndex % BOOT_TIPS.length];
-  boot.tipIndex += 1;
+/**
+ * 換一則小知識，重播打字動畫，並讓機房的鏡頭轉到對應的機器。
+ * 五台都通電後每輪播完一次，鏡頭會拉遠看一次全景。
+ * @param {number} index BOOT_TIPS 的第幾則
+ */
+function showTip(index) {
+  const [tag, text] = BOOT_TIPS[index];
   const tip = $('boot-tip');
   tip.replaceChildren(el('b', { text: tag }), text);
   tip.classList.remove('is-new');
   void tip.offsetWidth;   // 強制重新排版，讓動畫可以重播
   tip.classList.add('is-new');
+  sceneSend('focus', { machine: index });
+
+  boot.tipIndex = index;
+  clearTimeout(boot.tipTimer);
+  boot.tipTimer = setTimeout(nextTip, TIP_TIME);
+}
+
+/** 時間到換下一則；只輪播已經通電的機器。 */
+function nextTip() {
+  const next = boot.tipIndex + 1;
+  if (next < BOOT_TIPS.length && next < boot.powered) return showTip(next);
+  if (boot.powered < BOOT_TIPS.length) return showTip(0);
+  sceneSend('focus', { machine: -1 });
+  boot.tipTimer = setTimeout(() => showTip(0), TIP_TIME);
 }
 
 /**
@@ -306,6 +338,7 @@ function setBootStep(step, note) {
   boot.step = step;
   boot.stepStartedAt = now;
   if (note) $('loading-msg').textContent = note;
+  if (step === 3) sceneSend('hurry');                // 最後一步，機房加速運轉
 }
 
 /** 全部載入完成：補滿進度條、顯示 READY，然後收起載入畫面、讓主畫面依序浮現。 */
@@ -322,223 +355,169 @@ async function bootFinish() {
   ready.classList.add('is-done');
   ready.querySelector('.step-time').textContent = 'TOTAL ' + seconds(performance.now() - boot.startedAt);
   clearInterval(boot.timer);
-  clearInterval(boot.tipTimer);
+  clearTimeout(boot.tipTimer);
   stopTitleLoop();                     // 標題停在完整的 ENROLLFLOW
 
-  if (!REDUCED_MOTION) {
-    await cubeFlatten();               // 立體課表轉成正上方視角，變回一張平面課表
-    $('loading').classList.add('is-exit');
-    await sleep(420);                  // 等卡片收起（對應 style.css 的 wipe-up）
-  }
-  $('loading').hidden = true;
+  // 主畫面先在載入畫面底下排好，機房的鏡頭才知道週課表在哪裡、要降落到什麼位置
+  const loading = $('loading');
   const app = $('app');
+  loading.classList.add('is-over');
   app.hidden = false;
+  window.scrollTo(0, 0);
   if (!REDUCED_MOTION) {
+    sceneSend('ready');
+    await sleep(700);                  // 讓 READY 和全部通電的機房停留一下
+    loading.classList.add('is-landing');
+    await sceneLand(timetableRect());
     app.classList.add('is-enter');
+    loading.classList.add('is-exit');
+    await sleep(320);                  // 對應 style.css 的 fade-out
     setTimeout(() => app.classList.remove('is-enter'), 900);
   }
+  loading.hidden = true;
+  sceneStop();
   // 每次進入系統都先看規則：等主畫面浮現得差不多再跳出
   setTimeout(() => openRules($('btn-rules')), REDUCED_MOTION ? 0 : 650);
 }
 
 // ------------------------------------------------------------
-// 載入畫面的立體課表
+// 載入畫面的資料結構機房
 // ------------------------------------------------------------
 //
-// 用 CSS 3D 做，不載入任何 3D 函式庫：載入畫面本身不能再多等一個下載。
-// 沒人操作時自己表演：課表持續旋轉、方塊輪流跳起來；一有人拖曳或點擊就讓給他，停手幾秒後再接著演。
-// 持續旋轉交給 Web Animations 播放，由瀏覽器的合成執行緒處理，CheerpJ 佔住主執行緒時也比較不會卡住。
+// 機房由 boot-scene.js 在背景執行緒 (Web Worker) 畫，這裡只負責啟動它、告訴它進度與玩家的操作。
+// 瀏覽器不支援 OffscreenCanvas 或 WebGL2 時不顯示機房，只留右邊的卡片，載入流程不受影響。
 
-/** 落進課表的課：[課號, 星期, 開始節次, 節數]。取自 CourseData 的一組不衝堂課表（15 學分）。 */
-const CUBE_BLOCKS = [
-  ['2213', 1, 3, 2], ['2210', 3, 1, 2], ['2216', 1, 6, 3], ['2219', 3, 3, 2], ['2236', 4, 6, 2], ['2242', 2, 1, 2],
-  ['2210', 1, 2, 1], ['2223', 5, 8, 2], ['2213', 2, 9, 1], ['2219', 5, 5, 1], ['2219', 1, 10, 1],
-];
+/** worker 是 null 代表沒有機房（不支援，或已經結束）；landed 會在鏡頭降落完成時被呼叫。 */
+const scene = { worker: null, landed: null, off: new AbortController() };
 
-/** 自動旋轉一圈的時間、停手多久後恢復表演、每隔多久演一段（毫秒）。 */
-const CUBE_TURN = 24000;
-const CUBE_IDLE = 2500;
-const CUBE_BEAT = 1500;
+/** 送訊息給機房。type 對應 boot-scene.js 的 handlers。 */
+function sceneSend(type, data = {}, transfer = []) {
+  if (scene.worker) scene.worker.postMessage({ type, ...data }, transfer);
+}
 
-/**
- * 立體課表的狀態。yaw、pitch 是玩家拖曳出來的水平角與俯角（度），自動旋轉的角度另外加在上面；
- * rate 是自動旋轉的倍速，touched 是最近一次有人操作的時間。
- */
-const cube = { yaw: -40, pitch: 56, rate: 1, touched: -Infinity, beat: 0, spin: null, show: 0, ramp: 0, target: 1, drag: null, moved: false, off: new AbortController() };
+/** 啟動機房：把畫布交給背景執行緒，並綁定拖曳、點擊、視窗縮放與深淺色切換。 */
+function sceneStart() {
+  const canvas = $('boot-canvas');
+  try {
+    const surface = canvas.transferControlToOffscreen();
+    scene.worker = new Worker(canvas.dataset.src);
+    scene.worker.onmessage = ({ data }) => {
+      if (data.type === 'text') sceneText(data.wanted);
+      else if (data.type === 'landed' && scene.landed) scene.landed();
+      else if (data.type === 'unsupported') sceneStop();
+    };
+    scene.worker.onerror = (e) => { console.warn('載入動畫停用：', e.message); sceneStop(); };
+    sceneSend('init', { canvas: surface, still: REDUCED_MOTION, colors: sceneColors(), ...sceneSize() }, [surface]);
+  } catch (err) {
+    console.warn('瀏覽器不支援載入動畫，略過：', err);
+    sceneStop();
+    return;
+  }
 
-/** 建立地板格線、星期與節次標示、每堂課的方塊與落點虛線框。 */
-function cubeBuild() {
-  const floor = $('cube-floor');
-  const at = (day, from, len) => ({ left: `calc(${day - 1} * var(--cw))`, top: `calc(${from - 1} * var(--ch))`, height: `calc(${len} * var(--ch))` });
-  floor.replaceChildren(
-    ...[1, 2, 3, 4, 5].map((d) => el('span', { className: 'cube-day', text: WEEKDAYS[d], style: { left: `calc(${d - 1} * var(--cw))` } })),
-    ...CUBE_BLOCKS.map(([, day, from, len]) => el('i', { className: 'cube-target', style: at(day, from, len) })),
-    ...CUBE_BLOCKS.map(([code, day, from, len]) => {
-      const block = el('div', { className: 'cube-block', style: at(day, from, len) },
-        ...['north', 'east', 'south', 'west'].map((side) => el('i', { className: 'cube-' + side })), el('b', { className: 'cube-top', text: code }));
-      block.addEventListener('click', () => cubeHop(block));
-      return block;
-    }));
-  cubeAim();
+  const listen = (target, type, fn) => target.addEventListener(type, fn, { signal: scene.off.signal });
+  listen(window, 'resize', () => sceneSend('resize', sceneSize()));
+  listen(window.matchMedia('(prefers-color-scheme: dark)'), 'change', () => sceneSend('theme', { colors: sceneColors() }));
 
-  const stage = $('cube-stage');
-  const listen = (target, type, fn) => target.addEventListener(type, fn, { signal: cube.off.signal });
-  listen(stage, 'pointerdown', (e) => {
-    cube.drag = { x: e.clientX, y: e.clientY, yaw: cube.yaw, pitch: cube.pitch, at: performance.now(), speed: 0 };
-    cube.moved = false;
-    cubeTouch(0);
-    stage.classList.add('is-touched');
-  });
-  // 滑鼠移上來就放慢，方塊才點得到；移開就恢復
-  listen(stage, 'pointermove', () => { if (!cube.drag) cubeTouch(0.3); });
-  listen(stage, 'pointerleave', () => { if (!cube.drag) cubeSpeed(1); });
+  // 移動不到 5 像素算點擊（丟一張選課單），超過算拖曳（轉動機房）
+  let drag = null;
+  listen($('boot-stage'), 'pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, moved: false }; });
   listen(window, 'pointermove', (e) => {
-    const { drag } = cube;
     if (!drag) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 4) cube.moved = true;
-    const before = cube.yaw;
-    cube.yaw = drag.yaw - dx * 0.4;
-    cube.pitch = Math.min(70, Math.max(28, drag.pitch - dy * 0.2));
-    const now = performance.now();
-    drag.speed = (cube.yaw - before) / Math.max(8, now - drag.at);
-    drag.at = now;
-    cubeTouch(0);
-    cubeAim();
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag = { x: e.clientX, y: e.clientY, moved: true };
+    sceneSend('drag', { dx, dy });
   });
-  for (const type of ['pointerup', 'pointercancel']) {
-    listen(window, type, () => {
-      if (!cube.drag) return;
-      const { speed, at } = cube.drag;
-      cube.drag = null;
-      cubeTouch(0.3);
-      if (performance.now() - at < 80) cubeGlide(speed);   // 停住才放開的就不滑
-    });
-  }
-
-  if (REDUCED_MOTION) return;
-  cube.spin = $('cube-swing').animate([{ transform: 'rotateZ(0deg)' }, { transform: 'rotateZ(360deg)' }], { duration: CUBE_TURN, iterations: Infinity });
-  cube.show = setInterval(cubeShow, CUBE_BEAT);
+  listen(window, 'pointerup', (e) => {
+    if (!drag) return;
+    if (drag.moved) sceneSend('drop');
+    else sceneSend('click', { x: e.clientX, y: e.clientY });
+    drag = null;
+  });
+  listen(window, 'pointercancel', () => { if (drag && drag.moved) sceneSend('drop'); drag = null; });
 }
 
-/** 有人在操作：記下時間讓表演先停，並把自動旋轉調成指定倍速。 */
-function cubeTouch(rate) {
-  cube.touched = performance.now();
-  cubeSpeed(rate);
+/** 畫布大小，以及沒有被卡片蓋住的區域（寬螢幕在卡片左邊，窄螢幕在卡片上面）。 */
+function sceneSize() {
+  const { width: w, height: h } = $('loading').getBoundingClientRect();
+  const view = Math.min(h, window.innerHeight);
+  const card = $('boot-card').getBoundingClientRect();
+  const area = card.left > w * 0.35 ? { x: 0, y: 0, w: card.left, h: view } : { x: 0, y: 0, w, h: Math.max(160, card.top) };
+  // 高解析度螢幕的像素數設上限，內建顯示晶片才跑得順
+  const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(4.5e6 / (w * view)));
+  return { screen: { w, h: view, area }, dpr };
 }
 
-/** 自動旋轉漸漸變成指定倍速；拖曳時（0）立刻停。 */
-function cubeSpeed(target) {
-  if (!cube.spin || cube.target === target) return;
-  cube.target = target;
-  clearInterval(cube.ramp);
-  const step = () => {
-    cube.rate = target === 0 || Math.abs(target - cube.rate) < 0.05 ? target : cube.rate + (target - cube.rate) * 0.3;
-    cube.spin.updatePlaybackRate(cube.rate);
-    if (cube.rate === target) clearInterval(cube.ramp);
+/** 機房用到的顏色，從 style.css 的變數讀來；順序對應 boot-scene.js 的 C。 */
+function sceneColors() {
+  const css = getComputedStyle(document.documentElement);
+  return ['surface-000', 'surface-100', 'ink', 'on-ink', 'violet', 'violet-soft', 'lime', 'on-lime', 'alert', 'line'].flatMap((name) => {
+    const hex = parseInt(css.getPropertyValue('--' + name).trim().slice(1), 16);
+    return [hex >> 16, (hex >> 8) & 255, hex & 255].map((v) => v / 255);
+  });
+}
+
+/**
+ * 把機房要用的文字畫成一張貼圖送過去：先用手邊有的字體畫一次，網頁字體下載好再換一次。
+ * @param {{display: string[], mono: string[]}} wanted 大標用的字、其他字
+ */
+function sceneText(wanted) {
+  const css = getComputedStyle(document.documentElement);
+  const paint = async () => {
+    const canvas = el('canvas', { width: 2048, height: 2048 });
+    const ctx = canvas.getContext('2d');
+    ctx.fillRect(0, 0, 2048, 2048);
+    ctx.fillStyle = '#fff';
+    const places = {};
+    let x = 0;
+    let y = 0;
+    const row = (words, font, height) => {   // 一排排往右放，放不下就換行
+      ctx.font = font;
+      let line = y + 8 + (height + ctx.measureText('H').actualBoundingBoxAscent) / 2;   // 基線的位置，讓大寫字母上下置中
+      for (const word of words) {
+        const width = Math.ceil(ctx.measureText(word).width);
+        if (x + width + 24 > 2048) { x = 0; y += height + 16; line += height + 16; }
+        ctx.fillText(word, x + 12, line);
+        places[word] = { aspect: width / height, uv: [(x + 12) / 2048, (y + 8) / 2048, (x + 12 + width) / 2048, (y + 8 + height) / 2048] };
+        x += width + 24;
+      }
+      x = 0;
+      y += height + 16;
+    };
+    row(wanted.display, `400 210px ${css.getPropertyValue('--font-display')}`, 170);
+    row(wanted.mono, `700 52px ${css.getPropertyValue('--font-mono')}`, 60);
+    const bitmap = await createImageBitmap(canvas);
+    sceneSend('text', { bitmap, places }, [bitmap]);
   };
-  cube.ramp = setInterval(step, 60);
-  step();
+  paint();
+  Promise.all([document.fonts.load('400 40px "Bebas Neue"'), document.fonts.load('700 40px "JetBrains Mono"'), document.fonts.load('700 40px "Azeret Mono"', '0')])
+    .then(paint).catch(() => {});
 }
 
-/** 放開後順著拖曳的方向再滑一段。speed 的單位是度／毫秒。 */
-function cubeGlide(speed) {
-  let last = performance.now();
-  const step = (now) => {
-    if (cube.drag || cube.off.signal.aborted) return;
-    const dt = Math.min(40, Math.max(0, now - last));
-    last = now;
-    cube.yaw += speed * dt;
-    speed *= Math.exp(-dt / 280);
-    cubeAim();
-    if (Math.abs(speed) > 0.004) requestAnimationFrame(step);
-  };
-  if (!REDUCED_MOTION) requestAnimationFrame(step);
+/** 主畫面週課表 5 × 10 格的位置；手機版課表在畫面外，回傳 null。 */
+function timetableRect() {
+  const cells = document.querySelectorAll('#timetable .tt-cell');
+  const first = cells[0].getBoundingClientRect();
+  const last = cells[cells.length - 1].getBoundingClientRect();
+  if (first.top > window.innerHeight * 0.75) return null;
+  return { x: first.left, y: first.top, w: last.right - first.left, h: last.bottom - first.top };
 }
 
-/** 沒人操作時演一段：兩次單獨跳、一次整排波浪，輪流進行。 */
-function cubeShow() {
-  if (cube.drag || performance.now() - cube.touched < CUBE_IDLE) return;
-  cubeSpeed(1);
-  const landed = [...document.querySelectorAll('.cube-block.is-in')];
-  if (!landed.length) return;
-  const pick = landed[Math.floor(Math.random() * landed.length)];
-  if (++cube.beat % 3 === 0 && landed.length > 2) cubeWave(pick);
-  else cubeLeap(pick, 120, 360);
+/** 鏡頭降落到 rect；沒有機房就直接繼續。最多等 2.5 秒，動畫出問題也不會卡住進入系統。 */
+function sceneLand(rect) {
+  if (!scene.worker) return Promise.resolve();
+  sceneSend('resize', sceneSize());
+  sceneSend('land', { rect });
+  return Promise.race([new Promise((resolve) => { scene.landed = resolve; }), sleep(2500)]);
 }
 
-/** 把目前視角寫進 transform。 */
-function cubeAim() {
-  $('cube-orbit').style.transform = `rotateX(${cube.pitch}deg) rotateZ(${cube.yaw}deg)`;
-}
-
-/** 進度換算成「已經落下幾堂課」，最後一堂留到 100%。 */
-function cubeProgress(progress) {
-  const landed = Math.min(CUBE_BLOCKS.length, Math.floor(progress / 100 * CUBE_BLOCKS.length + 0.35));
-  document.querySelectorAll('.cube-block').forEach((block, i) => block.classList.toggle('is-in', i < landed));
-}
-
-/** 方塊跳起 height 像素、轉 turn 度再落回原位；還在落下或跳到一半的不重複跳。 */
-function cubeLeap(block, height, turn, delay = 0) {
-  if (REDUCED_MOTION || block.getAnimations().length) return;
-  const pose = (z, angle) => `translateZ(${z}px) rotateZ(${angle}deg)`;
-  block.classList.toggle('is-lit', turn > 0);
-  block.animate([
-    { transform: pose(0, 0), easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-    { transform: pose(height, turn / 2), easing: 'cubic-bezier(0.6, 0, 0.9, 0.4)', offset: 0.5 },
-    { transform: pose(0, turn) },
-  ], { duration: turn ? 820 : 520, delay }).onfinish = () => block.classList.remove('is-lit');
-}
-
-/** 以一個方塊為中心，其他方塊依距離先後輕跳，像波浪往外傳。 */
-function cubeWave(center) {
-  for (const block of document.querySelectorAll('.cube-block.is-in')) {
-    const far = Math.hypot(block.offsetLeft - center.offsetLeft, block.offsetTop - center.offsetTop);
-    cubeLeap(block, 36, 0, far * 0.9);
-  }
-}
-
-/** 點方塊：它跳起來轉一圈，旁邊的跟著起伏。拖曳旋轉放開時不算點擊。 */
-function cubeHop(block) {
-  if (cube.moved || !block.classList.contains('is-in')) return;
-  cubeLeap(block, 150, 360);
-  cubeWave(block);
-}
-
-/** 停止自動表演（載入完成或失敗時）。 */
-function cubeStop() {
-  clearInterval(cube.show);
-  clearInterval(cube.ramp);
-  if (cube.spin) cube.spin.pause();
-}
-
-/** 載入完成：視角轉到正上方，方塊壓平，立體課表變回平面課表。 */
-async function cubeFlatten() {
-  cube.off.abort();                    // 之後不再需要拖曳
-  cubeStop();
-  const stage = $('cube-stage');
-  const orbit = $('cube-orbit');
-  const flat = 'rotateX(0deg) rotateZ(0deg)';
-  stage.classList.add('is-flat');
-  if (REDUCED_MOTION) {
-    orbit.style.transform = flat;
-    return sleep(240);
-  }
-  // 把自動旋轉的角度併進 yaw，再換算到 ±180 度內，回正時才會走比較近的方向
-  const spun = cube.spin.effect.getComputedTiming().progress * 360;
-  const yaw = ((cube.yaw + spun + 180) % 360 + 360) % 360 - 180;
-  cube.spin.cancel();
-  const sway = $('cube-sway');
-  const tilt = getComputedStyle(sway).transform;
-  sway.style.animation = 'none';
-  const options = { duration: 880, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'both' };
-  const turns = [
-    sway.animate([{ transform: tilt }, { transform: 'none' }], options),
-    orbit.animate([{ transform: `rotateX(${cube.pitch}deg) rotateZ(${yaw}deg)` }, { transform: flat }], options),
-  ];
-  await Promise.race([Promise.all(turns.map((t) => t.finished)), sleep(1200)]);
-  await sleep(240);
+/** 關掉機房，釋放背景執行緒和顯示卡的記憶體。 */
+function sceneStop() {
+  scene.off.abort();
+  if (scene.worker) scene.worker.terminate();
+  scene.worker = null;
+  $('loading').classList.add('no-scene');
 }
 
 // ------------------------------------------------------------
@@ -585,11 +564,13 @@ function closeRules() {
 /** 載入失敗：停止動畫、進度格改成警示色、顯示原因與排除方法。 */
 function bootFail(err) {
   clearInterval(boot.timer);
-  clearInterval(boot.tipTimer);
+  clearTimeout(boot.tipTimer);
   stopTitleLoop();
   $('boot-bar').classList.add('is-error');
-  $('cube-stage').classList.add('is-error');
-  cubeStop();
+  sceneSend('fail');                   // 機房斷電，紫色全部變成警示色
+  $('boot-hint').hidden = true;        // 停住之後不能再操作
+  const step = document.querySelector('#boot-steps li.is-active');
+  if (step) step.classList.replace('is-active', 'is-failed');   // 停止閃爍，標出是哪一步失敗
   const msg = $('loading-msg');
   msg.classList.add('is-error');
   msg.textContent = '載入失敗：' + err + '。請確認是用 server.py 或 GitHub Pages 開啟，而不是直接雙擊 HTML 檔。';

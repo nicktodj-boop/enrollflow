@@ -27,8 +27,8 @@ import java.util.Set;
  */
 public class CourseSystem {
 
-    /** 加退選期天數。 */
-    public static final int TOTAL_DAYS = 10;
+    /** 加退選期天數。改這個數字時，要一起看 {@link Simulator#ACT_CHANCE}：天數越少，同學要越常上線，才會有遞補。 */
+    public static final int TOTAL_DAYS = 5;
 
     /**
      * 模擬同學人數，大二、大三各一半。34 門課、每門 5–8 個名額，
